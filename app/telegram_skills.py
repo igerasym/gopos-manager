@@ -109,12 +109,16 @@ def takeaway_week(today: str, finance: bool) -> str:
              f'Виручки: {a["takeaway_share_of_revenue_pct"]:.0f}% ({_money(a["takeaway_revenue_zl"])})']
     if a['avg_check_takeaway_zl'] and a['avg_check_dine_in_zl']:
         lines.append(f'Чек: {a["avg_check_takeaway_zl"]:.0f} zł на виніс vs {a["avg_check_dine_in_zl"]:.0f} zł в залі')
+    if a.get('delivery_orders'):
+        lines.append(f'🛵 Доставка: {a["delivery_orders"]} замовлень, {_money(a["delivery_revenue_zl"])} '
+                     f'({a["delivery_share_of_revenue_pct"]:.0f}% виручки)')
     if not b.get('no_data'):
         lines.append(f'Тиждень до того: {b["takeaway_share_of_orders_pct"]:.0f}% замовлень, '
                      f'{b["takeaway_share_of_revenue_pct"]:.0f}% виручки')
     if a['days_with_data'] < a['days_in_range']:
         lines.append(f'⚠ Дані лише за {a["days_with_data"]} з {a["days_in_range"]} днів.')
-    lines.append('<i>На виніс = у замовленні є стаканчик або бокс.</i>')
+    lines.append('<i>На виніс = рахунок «Na wynos» або стаканчик/бокс у замовленні. '
+                 'Доставка = Glovo, Wolt або рахунок «Dostawa».</i>')
     return '\n'.join(lines)
 
 
@@ -174,7 +178,7 @@ SKILLS = {
     'yesterday': ('Вчорашній день і порівняння з минулим тижнем', yesterday_sales, False),
     'week': ('Тиждень проти попереднього', week_sales, False),
     'top': ('Топ-5 позицій за тиждень', top_week, False),
-    'takeaway': ('На виніс vs в залі за тиждень', takeaway_week, False),
+    'takeaway': ('На виніс, в залі і доставка за тиждень', takeaway_week, False),
     'order': ('Що замовити: закінчується, по постачальниках', order_list, False),
     'wastage': ('Списання за місяць', wastage_month, False),
     'costs': ('Food cost за 30 днів', food_cost_30, True),

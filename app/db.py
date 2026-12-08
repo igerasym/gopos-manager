@@ -214,8 +214,9 @@ def init_db():
         );
         CREATE INDEX IF NOT EXISTS idx_processed_orders_date ON processed_orders(date);
 
-        -- Takeaway vs dine-in per business day (an order with a To-go cup/box is takeaway).
+        -- Dine-in / takeaway / delivery per business day (gopos_api.order_channel); dine-in = the rest.
         -- Written by sync_orders_for_date from the orders it already loads; read by the bot.
+        -- delivery_orders / delivery_revenue are added below (_add_column) for older DBs.
         CREATE TABLE IF NOT EXISTS daily_takeaway (
             date TEXT PRIMARY KEY,
             orders INTEGER NOT NULL,
@@ -283,6 +284,8 @@ def init_db():
     _add_column(db, 'pos_products', 'gopos_item_id', 'INTEGER')
     _add_column(db, 'pos_products', 'gopos_price', 'REAL')
     _add_column(db, 'pos_products', 'gopos_group_id', 'INTEGER')
+    _add_column(db, 'daily_takeaway', 'delivery_orders', 'INTEGER NOT NULL DEFAULT 0')
+    _add_column(db, 'daily_takeaway', 'delivery_revenue', 'REAL NOT NULL DEFAULT 0')
     db.commit()
     db.close()
 

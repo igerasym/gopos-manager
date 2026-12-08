@@ -98,13 +98,25 @@ def _item_list(items: dict) -> str:
 
 
 def _takeaway_line(t: dict) -> str:
-    """'48% of orders, 38% of revenue (avg check 30 vs 45 zł)' from gopos_api.takeaway_stats."""
+    """'48% of orders, 38% of revenue (avg check 30 vs 45 zł)' from gopos_api.takeaway_stats.
+    Dine-in = orders that are neither takeaway nor delivery."""
     n, rev = t['orders'], t['revenue']
     tn, trev = t['takeaway_orders'], t['takeaway_revenue']
     out = f'{100 * tn / n:.0f}% of orders, {100 * trev / rev:.0f}% of revenue' if rev else f'{100 * tn / n:.0f}% of orders'
-    dn, drev = n - tn, rev - trev
+    dn = n - tn - t.get('delivery_orders', 0)
+    drev = rev - trev - t.get('delivery_revenue', 0)
     if tn and dn:
         out += f' (avg check {trev / tn:.0f} vs {drev / dn:.0f} zł dine-in)'
+    return out
+
+
+def _delivery_line(t: dict) -> str:
+    """'2 orders, 218 zł (Glovo 2)' from gopos_api.takeaway_stats."""
+    n = t['delivery_orders']
+    out = f'{n} order{"s" if n != 1 else ""}, {t["delivery_revenue"]:,.0f} zł'
+    sources = t.get('delivery_sources') or {}
+    if sources:
+        out += ' (' + ', '.join(f'{escape(s)} {c}' for s, c in sorted(sources.items(), key=lambda kv: -kv[1])) + ')'
     return out
 
 
@@ -176,6 +188,11 @@ def daily_report():
     if takeaway and takeaway['orders'] and takeaway['takeaway_orders']:
         lines.append('')
         lines.append(f'🥤 <b>Takeaway:</b> {_takeaway_line(takeaway)}')
+
+    if takeaway and takeaway.get('delivery_orders'):
+        if not takeaway['takeaway_orders']:
+            lines.append('')
+        lines.append(f'🛵 <b>Delivery:</b> {_delivery_line(takeaway)}')
 
     staff_items = _merge(discounts, STAFF_DISCOUNTS)
     if staff_items:

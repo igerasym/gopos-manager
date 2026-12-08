@@ -234,12 +234,53 @@ def item_amounts(item: dict, order: dict, tax_rates: dict) -> dict:
     }
 
 
-def order_item_amounts(order: dict, tax_rates: dict) -> list:
-    """[(item, amounts)] for the order's ACTIVE items, with net values that add up to the
-    order's own total_price_net: items whose VAT rate is unknown (variants/modifiers not in
-    the catalog) share whatever net is left after the known items, pro rata to what was paid.
+# Modifier statuses that were sold with the parent item: ACTIVE = picked by the barista (milk,
+# Iced, Decaf, syrup), INCLUDED = added automatically (To-go cup / box on a takeaway order).
+SUB_ITEM_SOLD = ('ACTIVE', 'INCLUDED')
+
+
+def _money(item: dict, key: str) -> float:
+    return (item.get(key) or {}).get('amount', 0) or 0
+
+
+def order_lines(order: dict) -> list:
+    """The order's ACTIVE items with their modifiers (GoPOS `sub_items`) split out as lines of
+    their own, so "Cappuccino + Milk oatmeal + To-go cup" becomes three sales lines.
+
+    GoPOS puts modifiers inside the parent: the parent's prices INCLUDE them, a modifier's
+    `quantity` is per one parent (Matcha Latte ×2 with "Milk coconut" ×1 = 2 milks, total 4 zł).
+    The parent's paid amount is shared by the price before discount of each part, so a discount
+    on the drink (Staff, write-off) covers its modifiers too and the lines add up to the parent.
+    Each line is an item-like dict: name, item_id, quantity, status, sub_total_price, total_price.
     """
-    active = [it for it in order.get('items', []) if it.get('status') == 'ACTIVE']
+    lines = []
+    for it in order.get('items') or []:
+        if it.get('status') != 'ACTIVE':
+            continue
+        qty = it.get('quantity', 1) or 1
+        subs = [s for s in it.get('sub_items') or [] if s.get('status') in SUB_ITEM_SOLD]
+        if not subs:
+            lines.append(it)
+            continue
+        before, paid = _money(it, 'sub_total_price'), _money(it, 'total_price')
+        sub_before = sum(_money(s, 'sub_total_price') for s in subs)
+        parts = [(it, max(before - sub_before, 0), qty)]
+        parts += [(s, _money(s, 'sub_total_price'), (s.get('quantity', 1) or 1) * qty) for s in subs]
+        for src, part_before, part_qty in parts:
+            part_paid = round(paid * part_before / before, 2) if before else 0
+            lines.append({'name': src.get('name'), 'item_id': src.get('item_id'), 'quantity': part_qty,
+                          'status': 'ACTIVE', 'sub_total_price': {'amount': round(part_before, 2)},
+                          'total_price': {'amount': part_paid}})
+    return lines
+
+
+def order_item_amounts(order: dict, tax_rates: dict) -> list:
+    """[(line, amounts)] for the order's ACTIVE items and their modifiers (`order_lines`), with net
+    values that add up to the order's own total_price_net: lines whose VAT rate is unknown
+    (variants/modifiers not in the catalog) share whatever net is left after the known lines,
+    pro rata to what was paid.
+    """
+    active = order_lines(order)
     rows = [(it, item_amounts(it, order, tax_rates)) for it in active]
     unknown = [(it, a) for it, a in rows if it.get('item_id') not in tax_rates]
     order_net = (order.get('total_price_net') or {}).get('amount')
@@ -522,10 +563,8 @@ def sync_writeoffs_for_date(date_str: str, orders: Optional[list] = None):
         promo_names = {(p.get('name') or '').strip().lower() for p in order.get('promotions') or []}
         if not promo_names.intersection(WRITEOFF_PROMOTION_NAMES):
             continue
-        for item in order.get('items', []):
-            if item.get('status') != 'ACTIVE':
-                continue
-            name = item.get('name', '').strip()
+        for item in order_lines(order):  # modifiers (milk, Iced, ...) of a written-off drink count too
+            name = (item.get('name') or '').strip()
             if not name:
                 continue
             paid = (item.get('total_price') or {}).get('amount', 0)
@@ -621,44 +660,84 @@ def shift_staff(orders: list) -> list:
     return sorted(staff.values(), key=lambda s: s['first'] or '99:99')
 
 
-# GoPOS marks every order DINE_IN, so "takeaway" is read from the items: a To-go cup or box on the
-# order means the guest took something away. A pastry in a bag without a cup is counted as dine-in.
+# How an order left the café: 'delivery', 'takeaway' or 'dine_in'.
+# - Delivery: an order from a delivery platform (`source` Glovo, Wolt, ...: everything rung up on
+#   the POS has source 'GoPOS'), or bill type DELIVERY ("Dostawa"). Glovo orders arrive as DINE_IN.
+# - Takeaway: bill type PICK_UP ("Na wynos", in use since 2026-12-07), or a To-go cup / box on the
+#   order, as an item or as a modifier (until 2026-12-07 every order was DINE_IN and the cup was the
+#   only sign). A pastry in a bag on a dine-in bill without a box still counts as dine-in.
 TAKEAWAY_ITEM_MARKERS = ('to-go cup', 'to-go box')
+TAKEAWAY_ORDER_TYPES = ('PICK_UP', 'TAKE_AWAY', 'TAKEAWAY')
+DELIVERY_ORDER_TYPES = ('DELIVERY',)
+POS_SOURCES = ('', 'GOPOS')
 
 
-def is_takeaway(order: dict) -> bool:
+def delivery_source(order: dict) -> Optional[str]:
+    """The delivery platform ('Glovo', 'Wolt', ...) or 'Dostawa' for a delivery bill; None otherwise."""
+    src = (order.get('source') or '').strip()
+    if src.upper() not in POS_SOURCES:
+        return src
+    if (order.get('type') or '').upper() in DELIVERY_ORDER_TYPES:
+        return 'Dostawa'
+    return None
+
+
+def _has_takeaway_marker(order: dict) -> bool:
     for it in order.get('items') or []:
         if it.get('status') != 'ACTIVE':
             continue
-        name = (it.get('name') or (it.get('product') or {}).get('name') or '').lower()
-        if any(m in name for m in TAKEAWAY_ITEM_MARKERS):
+        names = [it.get('name') or (it.get('product') or {}).get('name') or '']
+        names += [s.get('name') or '' for s in it.get('sub_items') or [] if s.get('status') in SUB_ITEM_SOLD]
+        if any(m in n.lower() for n in names for m in TAKEAWAY_ITEM_MARKERS):
             return True
     return False
 
 
-def takeaway_stats(orders: list) -> dict:
-    """Takeaway vs dine-in split of closed orders (needs items included).
+def order_channel(order: dict) -> str:
+    if delivery_source(order):
+        return 'delivery'
+    if (order.get('type') or '').upper() in TAKEAWAY_ORDER_TYPES or _has_takeaway_marker(order):
+        return 'takeaway'
+    return 'dine_in'
 
-    Returns {'orders', 'revenue', 'takeaway_orders', 'takeaway_revenue'}, revenue = paid, gross.
+
+def is_takeaway(order: dict) -> bool:
+    return order_channel(order) == 'takeaway'
+
+
+def takeaway_stats(orders: list) -> dict:
+    """Dine-in / takeaway / delivery split of closed orders (needs items included).
+
+    Returns {'orders', 'revenue', 'takeaway_orders', 'takeaway_revenue', 'delivery_orders',
+    'delivery_revenue', 'delivery_sources': {platform: orders}}, revenue = paid, gross.
+    Dine-in = everything else.
     """
-    r = {'orders': 0, 'revenue': 0.0, 'takeaway_orders': 0, 'takeaway_revenue': 0.0}
+    r = {'orders': 0, 'revenue': 0.0, 'takeaway_orders': 0, 'takeaway_revenue': 0.0,
+         'delivery_orders': 0, 'delivery_revenue': 0.0, 'delivery_sources': {}}
     for o in orders:
         paid = (o.get('total_price') or {}).get('amount', 0)
         r['orders'] += 1
         r['revenue'] += paid
-        if is_takeaway(o):
+        channel = order_channel(o)
+        if channel == 'takeaway':
             r['takeaway_orders'] += 1
             r['takeaway_revenue'] += paid
+        elif channel == 'delivery':
+            r['delivery_orders'] += 1
+            r['delivery_revenue'] += paid
+            src = delivery_source(o)
+            r['delivery_sources'][src] = r['delivery_sources'].get(src, 0) + 1
     return r
 
 
 def _save_takeaway(db, date_str: str, orders: list):
-    """Store the day's takeaway split (needs the orders loaded with their items)."""
+    """Store the day's dine-in / takeaway / delivery split (needs the orders loaded with their items)."""
     t = takeaway_stats(orders)
     db.execute(
-        'INSERT OR REPLACE INTO daily_takeaway (date, orders, revenue, takeaway_orders, takeaway_revenue) '
-        'VALUES (?, ?, ?, ?, ?)',
-        (date_str, t['orders'], round(t['revenue'], 2), t['takeaway_orders'], round(t['takeaway_revenue'], 2)))
+        'INSERT OR REPLACE INTO daily_takeaway (date, orders, revenue, takeaway_orders, takeaway_revenue, '
+        'delivery_orders, delivery_revenue) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        (date_str, t['orders'], round(t['revenue'], 2), t['takeaway_orders'], round(t['takeaway_revenue'], 2),
+         t['delivery_orders'], round(t['delivery_revenue'], 2)))
 
 
 def backfill_takeaway(date_from: str, date_to: str) -> int:

@@ -53,7 +53,8 @@ Anna Hulvanska (NIP: 9512616602). The user (Yaroslav) is the developer/co-owner.
 - `GET /api/v3/{org}/orders?include=items,items.product` — daily sales with product names
 - `GET /api/v3/{org}/items` — product catalog with categories, prices, item_group_id
 - `GET /api/v3/{org}/categories` — GoPos categories (Coffee, Kitchen, Bakery, Bar, Beans, Ice Cream, Soft Drinks, Brewware)
-- Variant groups via `item_group_id` — "Cappuccino Cappuccino" + "Cappuccino Iced" = group 3
+- Variant groups via `item_group_id` — e.g. "Americano" + "Americano Double" = group 14 (Iced / Decaf are
+  modifiers since 2026-12-08, see below)
 - Business day = 05:00 → next day 05:00 Warsaw (`BUSINESS_DAY_START_HOUR`, `business_date()`, `warsaw_today()`);
   the container runs in UTC, so never use bare `datetime.now()` for a business date.
   All routes now use `warsaw_today()`. Still UTC: the `DEFAULT (date('now'))` column defaults
@@ -118,12 +119,37 @@ Anna Hulvanska (NIP: 9512616602). The user (Yaroslav) is the developer/co-owner.
   `50% Cookie Countdown` (end-of-day half price), `Apology treat`, `15`.
 - Employees: Alina, Alya, Nastia + shared account **`Barista`** (can't attribute those orders to a person).
 - `work_times` (clock-in) exists but is barely used (last entry Aug 2026) — don't rely on it for shifts.
-- **Takeaway vs dine-in:** every order has `type: DINE_IN` (the POS doesn't distinguish), so takeaway is
-  read from the items: an active `To-go cup` or `To-go box` on the order = takeaway
-  (`gopos_api.is_takeaway` / `takeaway_stats`). A pastry in a bag without a cup counts as dine-in, so
-  staff should add the cup/box item to every "to go" order. Measured Oct 28-Nov 24 2026: 48 % of orders but
-  38 % of revenue are takeaway (avg check 30 zł vs 45 zł dine-in), about 50 % at every hour of the day.
-- No to-go flag: every order is `type=DINE_IN`.
+- **Modifiers are `sub_items` of the order item** (menu restructured 2026-12-07). Groups: `Milk` (Milk almond /
+  coconut / oatmeal 2 zł, lactose-free 1 zł), `Extras` (Syrop, Honey, Extra Espresso), `Podanie` (Iced +2 zł),
+  `Kawa` (Decaf 0 zł; room for e.g. Geisha), `Opakowanie` (To-go cup) / `Opakowanie box` (To-go box), added
+  automatically (status `INCLUDED`) on Na wynos / Dostawa bills. Picked modifiers are `ACTIVE`, removed ones
+  other statuses. The parent's prices INCLUDE its modifiers; a modifier's `quantity` is PER ONE parent
+  (Matcha Latte ×2 + "Milk coconut" ×1 = 2 milks, total 4 zł). `base_unit_price` is not reliable for variants.
+  `gopos_api.order_lines(order)` splits every active item into the drink plus one line per sold modifier
+  (the parent's paid amount shared by price before discount, so Staff / write-off covers the modifiers too)
+  and everything that reads order items for money (`order_item_amounts` → full sync, webhook; write-offs)
+  goes through it. So `sales` has rows like "Cappuccino" (without the milk surcharge), "Milk oatmeal",
+  "To-go cup", "Iced", "Decaf", and the day total still equals GoPOS paid. Stock deduction works per
+  product name as before: recipes for "Milk oatmeal" etc. already exist.
+  Variants removed 2026-12-08: Iced / Decaf of Cappuccino, Cappuccino big, Latte, Flat White, Americano
+  (also Double Decaf; Double stays), Iced of Batch Brew big. Espresso Tonic / Espresso orange Decaf and all
+  Matcha Iced variants are still variants. So recipes "Latte Iced" / "Batch Brew big Iced" get no more sales;
+  the iced drink is now "Latte" + "Iced". Known gaps: no recipe yet for "Iced" / "Decaf"; a plant-milk
+  modifier does not take the regular milk out of the drink's recipe, so regular milk is over-deducted.
+- Bakery VAT changed to 8 % on 2026-12-07 and GoPOS appended "." to those names ("Brownie."): sales from
+  that day carry the new names. Never strip the dot in GoPOS (it is how GoPOS records the VAT change).
+- **Dine-in / takeaway / delivery** (`gopos_api.order_channel`, `takeaway_stats`, table `daily_takeaway`):
+  delivery = `source` other than `GoPOS` (Glovo, Wolt; a Glovo order arrives as `type: DINE_IN`) or
+  `type: DELIVERY` ("Dostawa" bill); takeaway = `type: PICK_UP` ("Na wynos", in use since 2026-12-07) or a
+  To-go cup / box on the order, as item or modifier; dine-in = the rest. Until 2026-12-07 every order was
+  `DINE_IN`, so for older days the cup/box marker is the only sign (a pastry in a bag without a box = dine-in).
+  `daily_takeaway.delivery_orders / delivery_revenue` (added 2026-12-08) are 0 for days before the
+  backfill; refill with `scripts/backfill_takeaway.py`. Daily report shows 🛵 Delivery (count, zł, per
+  platform), `/takeaway` and the `takeaway_summary` tool give delivery too, the monthly report a 🛵 line.
+  Measured Oct 28-Nov 24 2026 (marker only): 48 % of orders but 38 % of revenue are takeaway (avg check 30 zł
+  vs 45 zł dine-in). 2026-12-07/08: 34 PICK_UP of 85 / 72 orders, 1 Glovo order.
+- Net per sales row: the catalog VAT rate per line. It differs from the receipts' `total_price_net` by a few
+  zł a day (3-10 zł, already before the modifiers); exact VAT is in `tax_items` (monthly report).
 - `sync_date()` / `sync_range()` also DEDUCT INVENTORY. To re-import money fields only, use
   **`resync_sales(from, to)`** (no inventory side effects). History was resynced 2026-05-25 → 2026-11-05.
 
@@ -301,7 +327,7 @@ before trusting a price.
   /costs (food cost 30 days, finance only) /help. They are registered in Telegram's menu with setMyCommands
   at startup, per chat, so a finance-only skill never shows up for a non-finance chat. To add one: a function
   in `telegram_skills.py`, an entry in `SKILLS`, a test.
-  Takeaway vs dine-in (the marker is described under GoPOS): `daily_takeaway` (one row per business day)
+  Dine-in / takeaway / delivery (described under GoPOS): `daily_takeaway` (one row per business day)
   is written by `sync_orders_for_date` on every sync, so it refreshes hourly for today and fully in the
   evening. Tool `takeaway_summary`, skill `/takeaway` (last 7 complete days vs the 7 before). Past days:
   `python3 scripts/backfill_takeaway.py FROM TO` (reads GoPOS, touches nothing but that table).

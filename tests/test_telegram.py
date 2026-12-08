@@ -192,7 +192,33 @@ def test_takeaway_stats_uses_cup_and_box_markers():
     assert gopos_api.is_takeaway(TAKEAWAY_ORDERS[0]) and gopos_api.is_takeaway(TAKEAWAY_ORDERS[2])
     assert not gopos_api.is_takeaway(TAKEAWAY_ORDERS[1]) and not gopos_api.is_takeaway(TAKEAWAY_ORDERS[4])
     t = gopos_api.takeaway_stats(TAKEAWAY_ORDERS)
-    assert t == {'orders': 5, 'revenue': 150.0, 'takeaway_orders': 2, 'takeaway_revenue': 50.0}
+    assert t == {'orders': 5, 'revenue': 150.0, 'takeaway_orders': 2, 'takeaway_revenue': 50.0,
+                 'delivery_orders': 0, 'delivery_revenue': 0.0, 'delivery_sources': {}}
+
+
+def test_order_channel_reads_bill_type_source_and_cup_modifier():
+    from app import gopos_api
+    cup_mod = _order(18, 'Cappuccino')
+    cup_mod['items'][0]['sub_items'] = [{'name': 'To-go cup', 'status': 'INCLUDED', 'quantity': 1}]
+    assert gopos_api.order_channel(cup_mod) == 'takeaway'               # cup as a modifier
+    assert gopos_api.order_channel({**_order(18, 'Cappuccino'), 'type': 'PICK_UP'}) == 'takeaway'
+    glovo = {**_order(109, 'Salmon bagel.', 'To-go box'), 'source': 'Glovo', 'type': 'DINE_IN'}
+    assert gopos_api.order_channel(glovo) == 'delivery'                  # platform wins over the box
+    assert gopos_api.delivery_source(glovo) == 'Glovo'
+    dostawa = {**_order(50, 'Shakshuka.'), 'source': 'GoPOS', 'type': 'DELIVERY'}
+    assert gopos_api.delivery_source(dostawa) == 'Dostawa'
+    assert gopos_api.order_channel({**_order(40, 'Latte'), 'source': 'GoPOS', 'type': 'DINE_IN'}) == 'dine_in'
+    t = gopos_api.takeaway_stats([glovo, glovo, dostawa, cup_mod])
+    assert (t['delivery_orders'], t['delivery_revenue'], t['takeaway_orders']) == (3, 268.0, 1)
+    assert t['delivery_sources'] == {'Glovo': 2, 'Dostawa': 1}
+
+
+def test_delivery_line_and_dine_in_excludes_delivery():
+    t = {'orders': 10, 'revenue': 400.0, 'takeaway_orders': 4, 'takeaway_revenue': 100.0,
+         'delivery_orders': 2, 'delivery_revenue': 140.0, 'delivery_sources': {'Glovo': 2}}
+    assert tb._delivery_line(t) == '2 orders, 140 zł (Glovo 2)'
+    # dine-in: 4 orders paying 160 zł → avg 40
+    assert tb._takeaway_line(t) == '40% of orders, 25% of revenue (avg check 25 vs 40 zł dine-in)'
 
 
 def test_takeaway_line_format():
@@ -214,4 +240,10 @@ def test_daily_report_has_takeaway_line_only_when_there_is_takeaway(tmp_path, mo
     with patch.object(tb, 'send_message') as send, \
             patch.object(gopos_api, 'fetch_closed_orders', return_value=[TAKEAWAY_ORDERS[1]]):
         tb.daily_report()
-    assert 'Takeaway' not in send.call_args.args[0]
+    assert 'Takeaway' not in send.call_args.args[0] and 'Delivery' not in send.call_args.args[0]
+
+    glovo = {**_order(109, 'Salmon bagel.'), 'source': 'Glovo'}
+    with patch.object(tb, 'send_message') as send, \
+            patch.object(gopos_api, 'fetch_closed_orders', return_value=[TAKEAWAY_ORDERS[1], glovo]):
+        tb.daily_report()
+    assert '🛵 <b>Delivery:</b> 1 order, 109 zł (Glovo 1)' in send.call_args.args[0]

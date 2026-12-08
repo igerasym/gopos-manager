@@ -29,9 +29,11 @@ def _order(oid, paid, *names):
             'items': [_it(n, paid / len(names)) for n in names]}
 
 
-def _put(day, orders, revenue, t_orders, t_revenue):
+def _put(day, orders, revenue, t_orders, t_revenue, dl_orders=0, dl_revenue=0.0):
     db = get_db()
-    db.execute('INSERT INTO daily_takeaway VALUES (?, ?, ?, ?, ?)', (day, orders, revenue, t_orders, t_revenue))
+    db.execute('INSERT INTO daily_takeaway (date, orders, revenue, takeaway_orders, takeaway_revenue, '
+               'delivery_orders, delivery_revenue) VALUES (?, ?, ?, ?, ?, ?, ?)',
+               (day, orders, revenue, t_orders, t_revenue, dl_orders, dl_revenue))
     db.commit()
     db.close()
 
@@ -75,6 +77,34 @@ def test_tool_summary_math():
     assert r['takeaway_share_of_revenue_pct'] == 38.7
     assert r['avg_check_takeaway_zl'] == 24.49 and r['avg_check_dine_in_zl'] == 37.25
     assert r['days_with_data'] == 2 and 'To-go cup' in r['note']
+    assert r['delivery_orders'] == 0 and r['avg_check_delivery_zl'] is None
+
+
+def test_tool_takes_delivery_out_of_dine_in():
+    # 100 orders 3000 zł: 40 takeaway 1000 zł, 10 delivery 600 zł → 50 dine-in 1400 zł
+    _put('2026-11-23', 100, 3000.0, 40, 1000.0, 10, 600.0)
+    r = tt.takeaway_summary({'date_from': '2026-11-23', 'date_to': '2026-11-23'}, TODAY)
+    assert r['delivery_orders'] == 10 and r['delivery_revenue_zl'] == 600.0
+    assert r['delivery_share_of_revenue_pct'] == 20.0 and r['avg_check_delivery_zl'] == 60.0
+    assert r['dine_in_revenue_zl'] == 1400.0 and r['avg_check_dine_in_zl'] == 28.0
+
+
+def test_sync_stores_delivery_and_pick_up_orders():
+    glovo = {**_order(1, 109, 'Salmon bagel.'), 'source': 'Glovo', 'type': 'DINE_IN'}
+    pick_up = {**_order(2, 18, 'Cappuccino'), 'source': 'GoPOS', 'type': 'PICK_UP'}
+    dine = {**_order(3, 40, 'Flat White'), 'source': 'GoPOS', 'type': 'DINE_IN'}
+    with patch.object(ga, 'api_get', side_effect=[{'data': [glovo, pick_up, dine]}, {'data': []}]), \
+            patch.object(ga, 'get_item_tax_rates', return_value={1: 8}):
+        ga.sync_orders_for_date('2026-12-08')
+    row = get_db().execute("SELECT * FROM daily_takeaway WHERE date='2026-12-08'").fetchone()
+    assert (row['orders'], row['takeaway_orders'], row['takeaway_revenue']) == (3, 1, 18.0)
+    assert (row['delivery_orders'], row['delivery_revenue']) == (1, 109.0)
+
+
+def test_skill_shows_delivery_line():
+    _put('2026-11-20', 100, 3000.0, 48, 1100.0, 5, 450.0)
+    out = skills.takeaway_week(TODAY, False)
+    assert '🛵 Доставка: 5 замовлень' in out and '15% виручки' in out
 
 
 def test_tool_without_data_and_with_bad_dates():

@@ -89,10 +89,11 @@ def collect_db(month: str) -> dict:
 
 
 def collect_gopos(month: str) -> dict:
-    from app.gopos_api import fetch_closed_orders, is_takeaway
+    from app.gopos_api import fetch_closed_orders, order_channel
     first, last = month_bounds(month)
     n, paid = 0, 0.0
-    tk_n, tk_paid = 0, 0.0  # takeaway orders (To-go cup/box on the order) and what they paid
+    tk_n, tk_paid = 0, 0.0  # takeaway orders (gopos_api.order_channel) and what they paid
+    dl_n, dl_paid = 0, 0.0  # delivery orders (Glovo, Wolt, "Dostawa" bills)
     hours, emp = Counter(), Counter()
     disc = defaultdict(lambda: {'orders': 0, 'value': 0.0})
     vat = defaultdict(lambda: {'net': 0.0, 'tax': 0.0, 'gross': 0.0})  # by VAT rate, straight from the POS
@@ -102,9 +103,13 @@ def collect_gopos(month: str) -> dict:
             n += 1
             o_paid = (o.get('total_price') or {}).get('amount', 0)
             paid += o_paid
-            if is_takeaway(o):
+            channel = order_channel(o)
+            if channel == 'takeaway':
                 tk_n += 1
                 tk_paid += o_paid
+            elif channel == 'delivery':
+                dl_n += 1
+                dl_paid += o_paid
             for t in o.get('tax_items') or []:
                 v = vat[f'{t.get("tax_amount", 0):g}%']
                 v['net'] += (t.get('total_price_net') or {}).get('amount', 0)
@@ -119,7 +124,8 @@ def collect_gopos(month: str) -> dict:
                 e['value'] += (p.get('used') or {}).get('amount', 0)
         d += timedelta(days=1)
     return {'orders': n, 'avg_ticket': paid / n if n else 0, 'hours': dict(hours),
-            'takeaway': {'orders': tk_n, 'revenue': tk_paid, 'all_revenue': paid},
+            'takeaway': {'orders': tk_n, 'revenue': tk_paid, 'all_revenue': paid,
+                         'delivery_orders': dl_n, 'delivery_revenue': dl_paid},
             'employees': dict(emp), 'discounts': {k: dict(v) for k, v in disc.items()},
             'vat': {k: dict(v) for k, v in vat.items()}}
 
@@ -187,10 +193,13 @@ def _takeaway_month_line(cur: dict, tk: dict, prev: dict, ptk) -> str:
     if ptk and ptk['orders'] and prev.get('orders'):
         line += f' (було {100 * ptk["orders"] / prev["orders"]:.0f}%)'
     line += f', {rev_share:.0f}% виручки'
-    dine_n = cur['orders'] - tk['orders']
-    if dine_n:
+    dl_n, dl_rev = tk.get('delivery_orders', 0), tk.get('delivery_revenue', 0)
+    dine_n = cur['orders'] - tk['orders'] - dl_n
+    if dine_n and tk['orders']:
         line += (f' · чек {tk["revenue"] / tk["orders"]:.0f} zł на виніс vs '
-                 f'{(tk["all_revenue"] - tk["revenue"]) / dine_n:.0f} zł в залі')
+                 f'{(tk["all_revenue"] - tk["revenue"] - dl_rev) / dine_n:.0f} zł в залі')
+    if dl_n:
+        line += f'\n🛵 Доставка: {dl_n} замовлень, {zl(dl_rev)} zł'
     return line
 
 

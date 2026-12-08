@@ -102,6 +102,13 @@ def test_takeaway_line_with_previous_month():
     prev['takeaway'] = {'orders': 1380, 'revenue': 40000.0, 'all_revenue': 130000.0}
     text = mr.format_numbers('2026-10', '2026-09', cur, prev, mr.compare('2026-10', cur, prev))
     assert '🥤 На виніс: 48% замовлень (було 46%), 33% виручки · чек 30 zł на виніс vs 58 zł в залі' in text
+    assert 'Доставка' not in text
+
+    # 100 Glovo orders paying 7 000 zł come out of dine-in: 1 500 dine-in pay 85 000 → 57 zł
+    cur['takeaway'].update({'delivery_orders': 100, 'delivery_revenue': 7000.0})
+    text = mr.format_numbers('2026-10', '2026-09', cur, prev, mr.compare('2026-10', cur, prev))
+    assert 'чек 30 zł на виніс vs 57 zł в залі' in text
+    assert '🛵 Доставка: 100 замовлень, 7' in text
 
 
 def test_takeaway_line_missing_without_data():
