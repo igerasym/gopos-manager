@@ -20,6 +20,15 @@
     .count-save-bar { position: sticky; bottom: 0; background: var(--card-bg, #fff);
         padding: 12px 16px; box-shadow: 0 -2px 8px rgba(0,0,0,.08); margin: 0 -20px -20px; border-top: 1px solid var(--border); }
 }
+.count-section-head td { padding: 14px 8px 6px; border-bottom: 2px solid var(--border); background: var(--bg); }
+.count-section-toggle { all: unset; cursor: pointer; display: inline-flex; gap: 8px; align-items: center; font-size: 1em; }
+.count-section-n { font-size: .8em; color: var(--text-secondary); background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 0 8px; }
+.count-section-done { font-size: .8em; color: var(--green); }
+.count-section-hint { font-size: .78em; color: var(--text-secondary); margin-top: 2px; }
+.count-section-arrow { display: inline-block; transition: transform .15s; }
+.count-section.is-collapsed .count-section-arrow { transform: rotate(-90deg); }
+.count-section.is-collapsed tr.count-row, .count-section.is-collapsed tr.count-supplier { display: none; }
+.count-supplier td { font-size: .72em; font-weight: 700; text-transform: uppercase; letter-spacing: .6px; color: var(--text-secondary); padding: 10px 8px 2px; }
 @media (min-width: 769px) {
     .count-name-cell .sys-qty-inline { display: none; }
     .count-save-bar { margin-top: 16px; display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
@@ -58,8 +67,25 @@
                     <th class="text-right">Фактична к-сть</th>
                 </tr>
             </thead>
-            <tbody>
+            {% for key, title, hint, items in sections %}
+            <tbody class="count-section{% if key == 'other' %} is-collapsed{% endif %}" data-section="{{ key }}">
+                <tr class="count-section-head">
+                    <td colspan="4">
+                        <button type="button" class="count-section-toggle" aria-expanded="{{ 'false' if key == 'other' else 'true' }}">
+                            <span class="count-section-arrow">▾</span>
+                            <strong>{{ title }}</strong>
+                            <span class="count-section-n">{{ items|length }}</span>
+                            <span class="count-section-done" hidden></span>
+                        </button>
+                        <div class="count-section-hint">{{ hint }}</div>
+                    </td>
+                </tr>
+                {% set ns = namespace(supplier=None) %}
                 {% for i in items %}
+                {% if key == 'raw' and i['supplier'] != ns.supplier %}
+                {% set ns.supplier = i['supplier'] %}
+                <tr class="count-supplier"><td colspan="4">{{ i['supplier'] or 'Без постачальника' }}</td></tr>
+                {% endif %}
                 <tr class="count-row">
                     <td>
                         <div class="count-name-cell">
@@ -71,19 +97,19 @@
                     <td class="text-right current-qty count-sys-col">{{ '{:.1f}'.format(i['quantity']) }}</td>
                     <td class="text-right">
                         <input type="number" name="qty_{{ i['id'] }}" class="count-input"
-                               step="0.01" placeholder="—"
-                               onfocus="if(!this.value)this.value=this.placeholder=='—'?'':'0'">
+                               step="0.01" min="0" inputmode="decimal" placeholder="—">
                     </td>
                 </tr>
                 {% endfor %}
             </tbody>
+            {% endfor %}
         </table>
     </div>
 
     <div class="count-save-bar">
         <span class="text-muted" style="font-size:.8em; align-self:center;">Порожні поля = не рахував (буде пропущено)</span>
         <a href="/inventory" class="btn btn-outline">Скасувати</a>
-        <button type="submit" class="btn btn-primary" onclick="return confirm('Зберегти інвентаризацію? Це оновить усі залишки.');">
+        <button type="submit" class="btn btn-primary" onclick="return confirm('Зберегти інвентаризацію? Залишки зміняться тільки для заповнених позицій.');">
             ✓ Зберегти інвентаризацію
         </button>
     </div>
@@ -93,12 +119,39 @@
 
 {% block extra_js %}
 <script>
+// Search looks in every section, collapsed ones too; supplier sub-headers stay as they are.
 document.getElementById('count-search').addEventListener('input', function() {
-    const q = this.value.toLowerCase();
-    document.querySelectorAll('#count-table tbody tr').forEach(tr => {
-        const name = tr.children[0].textContent.toLowerCase();
-        tr.style.display = name.includes(q) ? '' : 'none';
+    const q = this.value.trim().toLowerCase();
+    document.querySelectorAll('#count-table tbody.count-section').forEach(sec => {
+        let hits = 0;
+        sec.querySelectorAll('tr.count-row').forEach(tr => {
+            const hit = !q || tr.children[0].textContent.toLowerCase().includes(q);
+            tr.style.display = hit ? '' : 'none';
+            if (hit) hits++;
+        });
+        sec.querySelectorAll('tr.count-supplier').forEach(tr => { tr.style.display = q ? 'none' : ''; });
+        if (q && hits) sec.classList.remove('is-collapsed');
+        sec.style.display = (q && !hits) ? 'none' : '';
     });
+});
+// Collapse / expand a section
+document.querySelectorAll('.count-section-toggle').forEach(btn => {
+    btn.addEventListener('click', () => {
+        const sec = btn.closest('tbody');
+        sec.classList.toggle('is-collapsed');
+        btn.setAttribute('aria-expanded', String(!sec.classList.contains('is-collapsed')));
+    });
+});
+// "filled X of N" per section, so a long count can be done in parts
+function updateDone(sec) {
+    const inputs = sec.querySelectorAll('.count-input');
+    const filled = [...inputs].filter(i => i.value !== '').length;
+    const el = sec.querySelector('.count-section-done');
+    el.hidden = filled === 0;
+    el.textContent = '✓ ' + filled + ' з ' + inputs.length;
+}
+document.querySelectorAll('#count-table tbody.count-section').forEach(sec => {
+    sec.addEventListener('input', () => updateDone(sec));
 });
 // Enter → next input (mobile friendly)
 document.querySelectorAll('.count-input').forEach((input, idx, all) => {
