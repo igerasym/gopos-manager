@@ -377,6 +377,19 @@ before trusting a price.
 
 ### Stock Count (/inventory/count)
 - Full inventory check with expected vs actual
+- The sheet is split into sections (`count_sections()` in `app/routes/stock_count.py`): Напівфабрикати
+  (sub-recipe outputs), Сировина для рецептів (used by a recipe or a sub-recipe, grouped by supplier),
+  Товари на продаж (`kind='resale'`), and a collapsed "Не використовується в рецептах". Search opens
+  collapsed sections; each section shows "✓ filled of total". Only filled fields change stock; a typo,
+  a negative number or NaN is skipped (comma decimals accepted), never a 500 that loses the count.
+- As of 2026-12-26 no count had ever been saved on prod: 151 of 200 ingredients showed 0 and some were
+  inflated by old invoice imports (eggs 30 184 szt from one 32 040-egg auto delivery on 2026-09-30).
+- **Sub-recipe stock is not modelled (known gap, 2026-12-26).** A sale deducts only the product's direct
+  recipe lines. A sub-recipe output (Соус шакшука, Паста з авокадо, Сирники тісто...) is deducted, but
+  nothing ever adds to it (there is no "produce a batch" action), so it sits at 0 and the clamp records 0
+  deducted. Its raw inputs (Łosoś filet, Twaróg, Pomidory Pelati, Mascarpone...) are never deducted at all,
+  because no recipe uses them directly. COGS is right: a sub-recipe's `unit_price` is recalculated from
+  its items. Fix options: explode sub-recipes into raw at deduction time, or add a production action.
 
 ### Wastage (/wastage) — admin, chef, barista (costs admin-only)
 - Table `wastage`: date, ingredient_id (manual) or product_name (GoPos), quantity, reason, source, user_id.

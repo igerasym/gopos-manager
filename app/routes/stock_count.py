@@ -27,15 +27,47 @@ def diff_status(difference: float) -> str:
     return 'match'
 
 
+# Sections of the count sheet, in the order a barista walks them. 'other' is collapsed:
+# ingredients no recipe uses, so a count of them changes no food cost.
+COUNT_SECTIONS = [
+    ('sub', 'Напівфабрикати', 'Соуси, тісто, паста: рахуйте готову заготовку, в кг або л'),
+    ('raw', 'Сировина для рецептів', 'Те, що списується з продажами'),
+    ('resale', 'Товари на продаж', 'Кава в пачках, дріп-пакети та інше, що продається як є'),
+    ('other', 'Не використовується в рецептах', 'Можна пропустити: на собівартість не впливає'),
+]
+
+
+def count_sections(db) -> list:
+    """[(key, title, hint, [rows])] for the count sheet; raw rows carry their supplier."""
+    rows = db.execute('''
+        SELECT i.id, i.name, i.unit, i.quantity, COALESCE(s.name, '') AS supplier,
+               CASE
+                 WHEN i.id IN (SELECT ingredient_id FROM sub_recipes) THEN 'sub'
+                 WHEN i.kind = 'resale' THEN 'resale'
+                 WHEN i.id IN (SELECT ingredient_id FROM recipes)
+                   OR i.id IN (SELECT ingredient_id FROM sub_recipe_items) THEN 'raw'
+                 ELSE 'other'
+               END AS section
+        FROM ingredients i LEFT JOIN suppliers s ON s.id = i.supplier_id
+        ORDER BY (s.name IS NULL), s.name, i.name
+    ''').fetchall()
+    out = []
+    for key, title, hint in COUNT_SECTIONS:
+        items = [r for r in rows if r['section'] == key]
+        if key != 'raw':
+            items.sort(key=lambda r: r['name'].lower())
+        if items:
+            out.append((key, title, hint, items))
+    return out
+
+
 @router.get('/inventory/count', response_class=HTMLResponse)
 async def stock_count_page(request: Request):
     db = get_db()
-    items = db.execute('''
-        SELECT id, name, unit, quantity FROM ingredients ORDER BY name
-    ''').fetchall()
+    sections = count_sections(db)
     db.close()
     return templates.TemplateResponse(request, 'stock_count.html', context={
-        'items': items,
+        'sections': sections,
     })
 
 
@@ -59,10 +91,15 @@ async def save_stock_count(request: Request):
 
     items = db.execute('SELECT id, quantity FROM ingredients').fetchall()
     for item in items:
-        actual_str = form.get(f'qty_{item["id"]}', '')
+        actual_str = (form.get(f'qty_{item["id"]}', '') or '').strip().replace(',', '.')
         if actual_str == '':
             continue
-        actual = float(actual_str)
+        try:
+            actual = float(actual_str)
+        except ValueError:
+            continue          # a typo must not lose the whole count with a 500
+        if actual < 0 or actual != actual:   # negative or NaN: not a count
+            continue
         expected = item['quantity']
         difference = actual - expected
 
