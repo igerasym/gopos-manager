@@ -68,6 +68,10 @@ TOP_N = 7
 # GoPOS discount names (case-insensitive) that mark staff drinks / spoiled items
 STAFF_DISCOUNTS = {'staff'}
 WRITEOFF_DISCOUNTS = {'write-off'}
+# Evening half price on bakery, from EVENING_FROM (Warsaw time)
+EVENING_DISCOUNTS = {'50% cookie countdown'}
+EVENING_FROM = '16:00'
+BAKERY_CATEGORY = 'Bakery'
 DRINK_CATEGORY = 'Coffee'
 # Add-ons in the Coffee category (milk swaps, cups) cost less than this and aren't drinks
 MIN_DRINK_PRICE = 5
@@ -95,6 +99,40 @@ def _item_list(items: dict) -> str:
         q = int(e['qty']) if float(e['qty']).is_integer() else e['qty']
         parts.append(escape(name) + (f' ×{q}' if q != 1 else ''))
     return ', '.join(parts)
+
+
+def _full_price_evening_bakery(orders: list, categories: dict) -> dict:
+    """Bakery sold from EVENING_FROM with no price reduction: {item: {'qty'}}.
+    closed_at is Warsaw local time."""
+    result = {}
+    for o in orders:
+        if (o.get('closed_at') or '')[11:16] < EVENING_FROM:
+            continue
+        for it in o.get('items') or []:
+            name = it.get('name') or (it.get('product') or {}).get('name')
+            if it.get('status') != 'ACTIVE' or categories.get(name) != BAKERY_CATEGORY:
+                continue
+            paid = (it.get('total_price') or {}).get('amount', 0)
+            if paid < (it.get('sub_total_price') or {}).get('amount', 0):
+                continue
+            result.setdefault(name, {'qty': 0})['qty'] += it.get('quantity', 1)
+    return result
+
+
+def _bakery_lines(orders: list, discounts: dict, categories: dict) -> list:
+    """Evening bakery block: sold at 50%, sold at full price after 16:00, written off."""
+    written_off = {n: e for n, e in _merge(discounts, WRITEOFF_DISCOUNTS).items()
+                   if categories.get(n) == BAKERY_CATEGORY}
+    rows = [('50% off', _merge(discounts, EVENING_DISCOUNTS)),
+            (f'Full price after {EVENING_FROM}', _full_price_evening_bakery(orders, categories)),
+            ('Written off', written_off)]
+    if not any(items for _, items in rows):
+        return []
+    lines = ['', '🥐 <b>Bakery:</b>']
+    for label, items in rows:
+        qty = sum(e['qty'] for e in items.values())
+        lines.append(f'  {label}: {qty:g}' + (f' — {_item_list(items)}' if items else ''))
+    return lines
 
 
 def _takeaway_line(t: dict) -> str:
@@ -215,6 +253,8 @@ def daily_report():
         lines.append('')
         lines.append(f'🗑 <b>Write-off:</b> {qty} pcs — {value:,.0f} zł')
         lines.append(f'  {_item_list(writeoff)}')
+
+    lines += _bakery_lines(orders or [], discounts, categories)
 
     if top:
         lines.append('')

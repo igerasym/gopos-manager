@@ -247,3 +247,25 @@ def test_daily_report_has_takeaway_line_only_when_there_is_takeaway(tmp_path, mo
             patch.object(gopos_api, 'fetch_closed_orders', return_value=[TAKEAWAY_ORDERS[1], glovo]):
         tb.daily_report()
     assert '🛵 <b>Delivery:</b> 1 order, 109 zł (Glovo 1)' in send.call_args.args[0]
+
+
+def test_bakery_block_splits_half_price_full_price_and_written_off():
+    from app import gopos_api
+    from app.telegram_bot import _bakery_lines
+    categories = {'Kardamonka': 'Bakery', 'Bułka z makiem': 'Bakery', 'Latte': 'Coffee'}
+
+    def order(closed, promo, *items):
+        return {'closed_at': closed, 'promotions': [{'name': promo}] if promo else [], 'items': list(items)}
+
+    orders = [
+        order('2026-12-26T15:59:00', None, _item('Kardamonka', 14, 14)),
+        order('2026-12-26T16:00:00', None, _item('Kardamonka', 14, 28, qty=2), _item('Latte', 18, 18)),
+        order('2026-12-26T16:30:00', '50% Cookie Countdown', _item('Bułka z makiem', 14, 7)),
+        order('2026-12-26T17:00:00', '15', _item('Kardamonka', 14, 11.9)),
+        order('2026-12-26T18:00:00', 'write-off', _item('Bułka z makiem', 14, 0), _item('Latte', 18, 0)),
+    ]
+    text = '\n'.join(_bakery_lines(orders, gopos_api.discounted_items(orders), categories))
+    assert '50% off: 1 — Bułka z makiem' in text
+    assert 'Full price after 16:00: 2 — Kardamonka ×2' in text
+    assert 'Written off: 1 — Bułka z makiem' in text and 'Latte' not in text
+    assert _bakery_lines(orders[:1], {}, categories) == []

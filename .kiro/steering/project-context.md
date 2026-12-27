@@ -310,6 +310,8 @@ before trusting a price.
 - **Admin vs functional**: `ADMIN_CHAT_ID` = `TELEGRAM_ADMIN_CHAT_ID` or the first id. Partner gets only
   functional messages; admin also gets technical ones. Use `send_message()` for functional, `send_admin()` /
   `alert_admin(where, exc)` for technical. Never `except: pass` in jobs — call `alert_admin`.
+- Daily report also has 🥐 Bakery: items under `50% Cookie Countdown`, Bakery items sold at full price from 16:00
+  (Warsaw), and written-off Bakery. Items under any other discount are not counted as full price.
 - Daily report: revenue, items, 👤 Shift (employee per order), 🥤 Takeaway share (only when there is any), ☕ Staff drinks (Coffee items ≥5 zł under
   `Staff` discount), 🗑 Write-off, 🏆 Top 7. Blocks appear only when non-empty. Admin gets a 🔧 debug
   footer ONLY when something is wrong (GoPos failed, DB revenue ≠ GoPos paid, last sync not `done`) —
