@@ -354,6 +354,9 @@ before trusting a price.
 
 ## Pages & Features
 
+- `To-go cup` has a recipe (1 cup) only so stock goes down with every cup sold; `STOCK_ONLY_PRODUCTS` in
+  `routes/recipes.py` keeps it off the Recipes page and PDFs. Don't delete the recipe row.
+
 ### Tech card PDF (/recipes/print?name=..., without name = all)
 - Printable page without prices; the browser saves it as PDF. Includes sub-recipe composition.
 

@@ -13,6 +13,10 @@ templates = Jinja2Templates(directory=Path(__file__).parent.parent / 'templates'
 
 router = APIRouter()
 
+# Not dishes: their recipe row only takes the item off stock (a cup per 'To-go cup' sold),
+# so they are not shown as tech cards.
+STOCK_ONLY_PRODUCTS = {'To-go cup'}
+
 
 @router.get('/recipes', response_class=HTMLResponse)
 async def recipes_page(request: Request):
@@ -32,6 +36,8 @@ async def _render_recipes(request, template, exclude_categories=None, only_categ
         FROM recipe_cards rc ORDER BY rc.category, rc.product_name
     ''').fetchall()
 
+    cards = [c for c in cards if c['product_name'] not in STOCK_ONLY_PRODUCTS]
+
     # Filter by category
     all_cards = list(cards)  # unfiltered
     if only_categories:
@@ -42,7 +48,7 @@ async def _render_recipes(request, template, exclude_categories=None, only_categ
     recipe_map, cost_map = get_recipe_map_with_costs()
     # Orphans = products with recipes but NO card at all (not just filtered out)
     all_card_names = {c['product_name'] for c in all_cards}
-    orphan_products = sorted(set(recipe_map.keys()) - all_card_names) if not only_categories else []
+    orphan_products = sorted(set(recipe_map.keys()) - all_card_names - STOCK_ONLY_PRODUCTS) if not only_categories else []
     price_map = get_selling_prices()
 
     ingredients = db.execute('SELECT id, name, unit FROM ingredients ORDER BY name').fetchall()
@@ -66,6 +72,7 @@ async def print_cards(request: Request, name: str = ''):
     cards = db.execute(
         'SELECT product_name, category, portion_weight, description FROM recipe_cards '
         "WHERE ? = '' OR product_name = ? ORDER BY category, product_name", (name, name)).fetchall()
+    cards = [c for c in cards if c['product_name'] not in STOCK_ONLY_PRODUCTS]
     subs = {}
     for sub in db.execute('SELECT id, ingredient_id, yield_amount, yield_unit, description FROM sub_recipes'):
         rows = []
