@@ -135,3 +135,33 @@ def test_skill_without_data():
 
 def test_skill_is_registered_for_every_chat():
     assert 'takeaway' in skills.available(False)
+
+
+def test_cup_line_takes_the_size_of_its_drink():
+    from app.gopos_api import order_lines
+
+    def drink(name):
+        price = {'amount': 20}
+        return {'name': name, 'status': 'ACTIVE', 'quantity': 2, 'sub_total_price': price, 'total_price': price,
+                'sub_items': [{'name': 'To-go cup', 'status': 'INCLUDED', 'quantity': 1,
+                               'sub_total_price': {'amount': 1}, 'total_price': {'amount': 1}}]}
+
+    own_cup = {'name': 'To-go cup', 'status': 'ACTIVE', 'quantity': 1}
+    order = {'items': [drink('Latte'), drink('Espresso'), drink('Flat White'), own_cup]}
+    lines = order_lines(order, {'Latte': 'big', 'Espresso': 'small'})
+    cups = [(line['name'], line['quantity']) for line in lines if line['name'].startswith('To-go')]
+    assert cups == [('To-go cup big', 2), ('To-go cup small', 2), ('To-go cup', 2), ('To-go cup', 1)]
+
+
+def test_cup_size_is_set_on_the_card_and_survives_a_resave(tmp_path, monkeypatch):
+    import asyncio
+    from app import db as app_db
+    from app.gopos_api import cup_sizes
+    from app.routes.recipes import save_recipe_card, set_cup_size
+    monkeypatch.setattr(app_db, 'DB_PATH', tmp_path / 'cups.db')
+    app_db.init_db()
+    asyncio.run(save_recipe_card('Latte', 'Бар', '', ''))
+    asyncio.run(set_cup_size('Latte', 'big'))
+    asyncio.run(set_cup_size('Latte', 'huge'))  # unknown value is ignored
+    asyncio.run(save_recipe_card('Latte', 'Бар', '300 ml', ''))
+    assert cup_sizes() == {'Latte': 'big'}

@@ -13,6 +13,11 @@ templates = Jinja2Templates(directory=Path(__file__).parent.parent / 'templates'
 
 router = APIRouter()
 
+# Not dishes: their recipe rows only take items off stock (cup + lid per cup sold),
+# so they are not shown as tech cards.
+STOCK_ONLY_PRODUCTS = {'To-go cup', 'To-go cup big', 'To-go cup small'}
+CUP_SIZE_LABELS = {'big': 'великий', '': 'середній', 'small': 'малий'}
+
 
 @router.get('/recipes', response_class=HTMLResponse)
 async def recipes_page(request: Request):
@@ -28,9 +33,11 @@ async def _render_recipes(request, template, exclude_categories=None, only_categ
     db = get_db()
 
     cards = db.execute('''
-        SELECT rc.product_name, rc.category, rc.portion_weight, rc.description
+        SELECT rc.product_name, rc.category, rc.portion_weight, rc.description, rc.cup_size
         FROM recipe_cards rc ORDER BY rc.category, rc.product_name
     ''').fetchall()
+
+    cards = [c for c in cards if c['product_name'] not in STOCK_ONLY_PRODUCTS]
 
     # Filter by category
     all_cards = list(cards)  # unfiltered
@@ -42,7 +49,7 @@ async def _render_recipes(request, template, exclude_categories=None, only_categ
     recipe_map, cost_map = get_recipe_map_with_costs()
     # Orphans = products with recipes but NO card at all (not just filtered out)
     all_card_names = {c['product_name'] for c in all_cards}
-    orphan_products = sorted(set(recipe_map.keys()) - all_card_names) if not only_categories else []
+    orphan_products = sorted(set(recipe_map.keys()) - all_card_names - STOCK_ONLY_PRODUCTS) if not only_categories else []
     price_map = get_selling_prices()
 
     ingredients = db.execute('SELECT id, name, unit FROM ingredients ORDER BY name').fetchall()
@@ -54,7 +61,7 @@ async def _render_recipes(request, template, exclude_categories=None, only_categ
         'price_map': price_map,
         'orphan_products': orphan_products,
         'ingredients': ingredients, 'products': products,
-        'categories': categories,
+        'categories': categories, 'cup_sizes': CUP_SIZE_LABELS,
     })
 
 
@@ -64,8 +71,9 @@ async def print_cards(request: Request, name: str = ''):
     Without `name`: all cards."""
     db = get_db()
     cards = db.execute(
-        'SELECT product_name, category, portion_weight, description FROM recipe_cards '
+        'SELECT product_name, category, portion_weight, description, cup_size FROM recipe_cards '
         "WHERE ? = '' OR product_name = ? ORDER BY category, product_name", (name, name)).fetchall()
+    cards = [c for c in cards if c['product_name'] not in STOCK_ONLY_PRODUCTS]
     subs = {}
     for sub in db.execute('SELECT id, ingredient_id, yield_amount, yield_unit, description FROM sub_recipes'):
         rows = []
@@ -79,7 +87,7 @@ async def print_cards(request: Request, name: str = ''):
     db.close()
     recipe_map, _ = get_recipe_map_with_costs()
     return templates.TemplateResponse(request, 'recipe_print.html', context={
-        'cards': cards, 'recipe_map': recipe_map, 'subs': subs,
+        'cards': cards, 'recipe_map': recipe_map, 'subs': subs, 'cup_sizes': CUP_SIZE_LABELS,
     })
 
 
@@ -107,11 +115,23 @@ async def save_recipe_card(
 ):
     db = get_db()
     db.execute(
-        'INSERT OR REPLACE INTO recipe_cards (product_name, category, portion_weight, description) '
-        'VALUES (?, ?, ?, ?)', (product_name, category, portion_weight, description)
+        'INSERT INTO recipe_cards (product_name, category, portion_weight, description) VALUES (?, ?, ?, ?) '
+        'ON CONFLICT(product_name) DO UPDATE SET category = excluded.category, '
+        'portion_weight = excluded.portion_weight, description = excluded.description',
+        (product_name, category, portion_weight, description)
     )
     db.commit()
     db.close()
+    return RedirectResponse('/recipes', status_code=303)
+
+
+@router.post('/recipes/cup')
+async def set_cup_size(product_name: str = Form(...), cup_size: str = Form('')):
+    if cup_size in CUP_SIZE_LABELS:
+        db = get_db()
+        db.execute('UPDATE recipe_cards SET cup_size = ? WHERE product_name = ?', (cup_size, product_name))
+        db.commit()
+        db.close()
     return RedirectResponse('/recipes', status_code=303)
 
 

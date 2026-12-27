@@ -28,7 +28,7 @@
 {% for card in cards %}
 <article>
     <h1>{{ card['product_name'] }}</h1>
-    <p class="meta">{{ card['category'] }}{% if card['portion_weight'] %} · порція {{ card['portion_weight'] }}{% endif %}</p>
+    <p class="meta">{{ card['category'] }}{% if card['portion_weight'] %} · порція {{ card['portion_weight'] }}{% endif %}{% if card['cup_size'] %} · стакан на виніс: {{ cup_sizes[card['cup_size']] }}{% endif %}</p>
     {% set items = recipe_map.get(card['product_name'], []) %}
     {% if items %}
     <table>

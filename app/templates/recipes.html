@@ -164,6 +164,13 @@
 
             <div class="tech-card-actions">
                 <a class="btn btn-outline btn-sm" href="/recipes/print?name={{ card['product_name']|urlencode }}" target="_blank" rel="noopener">PDF</a>
+                <form class="form-row" method="post" action="/recipes/cup">
+                    <input type="hidden" name="product_name" value="{{ card['product_name'] }}">
+                    <label>Стакан на виніс</label>
+                    <select name="cup_size" class="form-control" style="font-size:.85em; width:auto;" onchange="this.form.submit()">
+                        {% for value, label in cup_sizes.items() %}<option value="{{ value }}" {{ 'selected' if card['cup_size'] == value }}>{{ label }}</option>{% endfor %}
+                    </select>
+                </form>
                 <form class="form-row" method="post" action="/recipes/add" style="width:100%;">
                     <input type="hidden" name="product_name" value="{{ card['product_name'] }}">
                     <div class="form-group" style="flex:2;">

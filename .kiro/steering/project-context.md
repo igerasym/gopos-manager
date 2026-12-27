@@ -354,6 +354,11 @@ before trusting a price.
 
 ## Pages & Features
 
+- Takeaway cups: the drink's tech card sets `recipe_cards.cup_size` (big / medium / small). On sync and
+  webhook the `To-go cup` modifier is stored as `To-go cup big` / `To-go cup small` (`gopos_api.CUP_LINES`);
+  medium and a cup rung up on its own stay `To-go cup`. Each of those three names has a recipe (cup + lid),
+  kept off the Recipes page and PDFs by `STOCK_ONLY_PRODUCTS`. Don't delete those rows.
+
 ### Tech card PDF (/recipes/print?name=..., without name = all)
 - Printable page without prices; the browser saves it as PDF. Includes sub-recipe composition.
 

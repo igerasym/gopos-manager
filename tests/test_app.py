@@ -120,3 +120,20 @@ def test_recipe_print_page_has_no_prices(client, admin_cookies):
     assert r.status_code == 200
     assert 'Printflour' in r.text and '250' in r.text and 'Bake' in r.text
     assert '123' not in r.text
+
+
+def test_stock_only_product_is_not_shown_as_tech_card(client, admin_cookies):
+    from app.db import get_db
+    db = get_db()
+    ing = db.execute("INSERT INTO ingredients (name, unit, quantity, min_quantity, unit_price) "
+                     "VALUES ('Cup stock', 'szt', 0, 0, 1)").lastrowid
+    db.execute("INSERT INTO recipes (product_name, ingredient_id, amount) VALUES ('To-go cup', ?, 1)", (ing,))
+    db.commit()
+    for with_card in (False, True):
+        if with_card:
+            db.execute("INSERT INTO recipe_cards (product_name, category) VALUES ('To-go cup', 'Додатки')")
+            db.commit()
+        for url in ('/recipes', '/recipes/print'):
+            # the ingredient picker may list 'Cup stock'; the product itself must not appear
+            assert 'To-go cup' not in client.get(url, cookies=admin_cookies).text
+    db.close()
