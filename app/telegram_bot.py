@@ -72,6 +72,8 @@ WRITEOFF_DISCOUNTS = {'write-off'}
 EVENING_DISCOUNTS = {'50% cookie countdown'}
 EVENING_FROM = '16:00'
 BAKERY_CATEGORY = 'Bakery'
+# The evening discount covers buns only (cakes, banana bread etc. keep longer)
+BUNS = {'Bułka z makiem', 'Bułka z owocami', 'Cynamonka', 'Kardamonka'}
 DRINK_CATEGORY = 'Coffee'
 # Add-ons in the Coffee category (milk swaps, cups) cost less than this and aren't drinks
 MIN_DRINK_PRICE = 5
@@ -101,8 +103,8 @@ def _item_list(items: dict) -> str:
     return ', '.join(parts)
 
 
-def _full_price_evening_bakery(orders: list, categories: dict) -> dict:
-    """Bakery sold from EVENING_FROM with no price reduction: {item: {'qty'}}.
+def _full_price_evening_buns(orders: list) -> dict:
+    """Buns sold from EVENING_FROM with no price reduction: {item: {'qty'}}.
     closed_at is Warsaw local time."""
     result = {}
     for o in orders:
@@ -110,7 +112,8 @@ def _full_price_evening_bakery(orders: list, categories: dict) -> dict:
             continue
         for it in o.get('items') or []:
             name = it.get('name') or (it.get('product') or {}).get('name')
-            if it.get('status') != 'ACTIVE' or categories.get(name) != BAKERY_CATEGORY:
+            # GoPOS has a second product per bun with a trailing dot ('Kardamonka.')
+            if it.get('status') != 'ACTIVE' or (name or '').rstrip('.') not in BUNS:
                 continue
             paid = (it.get('total_price') or {}).get('amount', 0)
             if paid < (it.get('sub_total_price') or {}).get('amount', 0):
@@ -120,11 +123,11 @@ def _full_price_evening_bakery(orders: list, categories: dict) -> dict:
 
 
 def _bakery_lines(orders: list, discounts: dict, categories: dict) -> list:
-    """Evening bakery block: sold at 50%, sold at full price after 16:00, written off."""
+    """Evening bakery block: sold at 50%, buns sold at full price after 16:00, bakery written off."""
     written_off = {n: e for n, e in _merge(discounts, WRITEOFF_DISCOUNTS).items()
                    if categories.get(n) == BAKERY_CATEGORY}
     rows = [('50% off', _merge(discounts, EVENING_DISCOUNTS)),
-            (f'Full price after {EVENING_FROM}', _full_price_evening_bakery(orders, categories)),
+            (f'Buns at full price after {EVENING_FROM}', _full_price_evening_buns(orders)),
             ('Written off', written_off)]
     if not any(items for _, items in rows):
         return []

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ cards[0]['product_name'] if cards|length == 1 else 'Техкарти' }}</title>
+<style>
+    @page { size: A4; margin: 15mm; }
+    body { font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif; color: #111; margin: 0 auto; max-width: 720px; padding: 16px; }
+    article { break-inside: avoid; margin-bottom: 28px; }
+    h1 { font-size: 20px; margin: 0 0 2px; }
+    h2 { font-size: 14px; margin: 14px 0 4px; }
+    .meta { color: #555; font-size: 13px; margin: 0 0 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    td { border-bottom: 1px solid #ddd; padding: 4px 0; }
+    td:last-child { text-align: right; white-space: nowrap; }
+    .desc { font-size: 14px; white-space: pre-line; line-height: 1.45; }
+    .toolbar { margin-bottom: 16px; }
+    button { padding: 8px 14px; font-size: 14px; cursor: pointer; }
+    @media print { .toolbar { display: none; } body { padding: 0; max-width: none; } }
+</style>
+</head>
+<body>
+<div class="toolbar">
+    <button type="button" onclick="window.print()">Зберегти як PDF / друкувати</button>
+    <a href="/recipes">← Техкарти</a>
+</div>
+{% for card in cards %}
+<article>
+    <h1>{{ card['product_name'] }}</h1>
+    <p class="meta">{{ card['category'] }}{% if card['portion_weight'] %} · порція {{ card['portion_weight'] }}{% endif %}</p>
+    {% set items = recipe_map.get(card['product_name'], []) %}
+    {% if items %}
+    <table>
+        {% for r in items %}<tr><td>{{ r['ingredient'] }}</td><td>{{ r['display_amount'] }} {{ r['display_unit'] }}</td></tr>{% endfor %}
+    </table>
+    {% endif %}
+    {% if card['description'] %}
+    <h2>Приготування</h2>
+    <div class="desc">{{ card['description'] }}</div>
+    {% endif %}
+    {% for r in items if r['ingredient_id'] in subs %}
+    {% set sub = subs[r['ingredient_id']] %}
+    <h2>{{ r['ingredient'] }} — вихід {{ sub['yield_amount'] }} {{ sub['yield_unit'] }}</h2>
+    <table>
+        {% for s in sub['rows'] %}<tr><td>{{ s['ingredient'] }}</td><td>{{ s['display_amount'] }} {{ s['display_unit'] }}</td></tr>{% endfor %}
+    </table>
+    {% if sub['description'] %}<div class="desc">{{ sub['description'] }}</div>{% endif %}
+    {% endfor %}
+</article>
+{% else %}
+<p>Техкарту не знайдено.</p>
+{% endfor %}
+</body>
+</html>

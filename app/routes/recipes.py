@@ -7,7 +7,7 @@ from fastapi.templating import Jinja2Templates
 
 from app.db import get_db
 from app.services.recipes import get_recipe_map_with_costs, get_selling_prices, parse_num
-from app.services.units import from_display
+from app.services.units import from_display, to_display
 
 templates = Jinja2Templates(directory=Path(__file__).parent.parent / 'templates')
 
@@ -55,6 +55,31 @@ async def _render_recipes(request, template, exclude_categories=None, only_categ
         'orphan_products': orphan_products,
         'ingredients': ingredients, 'products': products,
         'categories': categories,
+    })
+
+
+@router.get('/recipes/print', response_class=HTMLResponse)
+async def print_cards(request: Request, name: str = ''):
+    """Printable tech cards (the browser saves them as PDF). No prices: it goes to the kitchen.
+    Without `name`: all cards."""
+    db = get_db()
+    cards = db.execute(
+        'SELECT product_name, category, portion_weight, description FROM recipe_cards '
+        "WHERE ? = '' OR product_name = ? ORDER BY category, product_name", (name, name)).fetchall()
+    subs = {}
+    for sub in db.execute('SELECT id, ingredient_id, yield_amount, yield_unit, description FROM sub_recipes'):
+        rows = []
+        for r in db.execute(
+                'SELECT i.name AS ingredient, i.unit, sri.amount FROM sub_recipe_items sri '
+                'JOIN ingredients i ON i.id = sri.ingredient_id WHERE sri.sub_recipe_id = ? ORDER BY i.name',
+                (sub['id'],)):
+            amount, unit = to_display(r['amount'], r['unit'])
+            rows.append({'ingredient': r['ingredient'], 'display_amount': amount, 'display_unit': unit})
+        subs[sub['ingredient_id']] = dict(sub, rows=rows)
+    db.close()
+    recipe_map, _ = get_recipe_map_with_costs()
+    return templates.TemplateResponse(request, 'recipe_print.html', context={
+        'cards': cards, 'recipe_map': recipe_map, 'subs': subs,
     })
 
 

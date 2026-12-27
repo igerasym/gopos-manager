@@ -105,3 +105,18 @@ def test_logout(client, admin_cookies):
     r = client.get('/logout', cookies=admin_cookies, follow_redirects=False)
     assert r.status_code == 302
     assert '/login' in r.headers['location']
+
+
+def test_recipe_print_page_has_no_prices(client, admin_cookies):
+    from app.db import get_db
+    db = get_db()
+    ing = db.execute("INSERT INTO ingredients (name, unit, quantity, min_quantity, unit_price) "
+                     "VALUES ('Printflour', 'kg', 0, 0, 123.45)").lastrowid
+    db.execute("INSERT INTO recipe_cards (product_name, category, description) VALUES ('Print Bun', 'Кухня', 'Bake')")
+    db.execute("INSERT INTO recipes (product_name, ingredient_id, amount) VALUES ('Print Bun', ?, 0.25)", (ing,))
+    db.commit()
+    db.close()
+    r = client.get('/recipes/print', params={'name': 'Print Bun'}, cookies=admin_cookies)
+    assert r.status_code == 200
+    assert 'Printflour' in r.text and '250' in r.text and 'Bake' in r.text
+    assert '123' not in r.text
