@@ -54,6 +54,8 @@
     </div>
 </div>
 
+<p><a class="btn btn-outline btn-sm" href="/recipes/print" target="_blank" rel="noopener">Усі техкарти в PDF</a></p>
+
 {% set current_cat = namespace(value='') %}
 {% for card in cards %}
     {% if card['category'] != current_cat.value %}
@@ -161,6 +163,7 @@
             {% endif %}
 
             <div class="tech-card-actions">
+                <a class="btn btn-outline btn-sm" href="/recipes/print?name={{ card['product_name']|urlencode }}" target="_blank" rel="noopener">PDF</a>
                 <form class="form-row" method="post" action="/recipes/add" style="width:100%;">
                     <input type="hidden" name="product_name" value="{{ card['product_name'] }}">
                     <div class="form-group" style="flex:2;">
