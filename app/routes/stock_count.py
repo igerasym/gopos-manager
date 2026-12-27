@@ -1,18 +1,34 @@
 """Stock count routes."""
+import logging
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
+from app import gopos_api
 from app.db import get_db
 from app.gopos_api import warsaw_today
+from app.gopos_sync import day_consumption
 
 templates = Jinja2Templates(directory=Path(__file__).parent.parent / 'templates')
 
 router = APIRouter()
+
+log = logging.getLogger(__name__)
+
+
+def _refresh_today_sales():
+    """Pull the latest orders before a count, so "sold before the count" is up to date."""
+    if not gopos_api.GOPOS_CLIENT_ID:
+        return
+    try:
+        gopos_api.sync_intraday()
+    except Exception as e:  # the count must be saved even when GoPOS is down
+        log.warning(f'Could not refresh sales before stock count: {type(e).__name__}')
 
 # A difference smaller than this (in the item's unit) is rounding noise, not a shortage.
 DIFF_EPS = 0.05
@@ -81,6 +97,8 @@ async def save_stock_count(request: Request):
     time_now = datetime.now(ZoneInfo('Europe/Warsaw')).strftime('%H:%M')
     note = form.get('note', '')
 
+    await run_in_threadpool(_refresh_today_sales)
+
     db = get_db()
 
     cur = db.execute(
@@ -88,6 +106,9 @@ async def save_stock_count(request: Request):
         (today, time_now, user['id'], note)
     )
     count_id = cur.lastrowid
+
+    # Sales up to now are already reflected in what was counted: remember how much they used.
+    used = day_consumption(db, today)
 
     items = db.execute('SELECT id, quantity FROM ingredients').fetchall()
     for item in items:
@@ -104,17 +125,14 @@ async def save_stock_count(request: Request):
         difference = actual - expected
 
         db.execute(
-            'INSERT INTO stock_count_items (stock_count_id, ingredient_id, expected, actual, difference) '
-            'VALUES (?, ?, ?, ?, ?)',
-            (count_id, item['id'], expected, actual, difference)
+            'INSERT INTO stock_count_items (stock_count_id, ingredient_id, expected, actual, difference, '
+            'consumed_before) VALUES (?, ?, ?, ?, ?, ?)',
+            (count_id, item['id'], expected, actual, difference, used.get(item['id'], 0))
         )
         db.execute('UPDATE ingredients SET quantity = ? WHERE id = ?', (actual, item['id']))
-
-    # After a stock count we know the real on-hand quantity as of now.
-    # Clear today's inventory_deductions so that the next scheduled re-sync
-    # (04:30 UTC) re-applies deductions from scratch against the counted stock,
-    # rather than reversing and re-adding on top of an already-adjusted quantity.
-    db.execute('DELETE FROM inventory_deductions WHERE date = ?', (today,))
+        # The counted figure replaces today's deduction for this item only.
+        db.execute('DELETE FROM inventory_deductions WHERE date = ? AND ingredient_id = ?',
+                   (today, item['id']))
 
     db.commit()
     db.close()

@@ -156,8 +156,16 @@ Anna Hulvanska (NIP: 9512616602). The user (Yaroslav) is the developer/co-owner.
 ### Stock deduction
 - `deduct_inventory(date)` reverses that date's previous deduction, then deducts again, in one
   `BEGIN IMMEDIATE` transaction under a process lock. `inventory_deductions.amount` is what was ACTUALLY
-  taken off (stock is clamped at 0), so re-runs don't inflate stock. Known gap (not fixed yet): a stock
-  count mid-day is followed by that whole day's deduction, so counted stock ends up too low.
+  taken off (stock is clamped at 0), so re-runs don't inflate stock. Stock counts (since 2026-12-27):
+  the count stores `stock_count_items.consumed_before` (what that day's sales had used by then), deletes
+  that day's deductions for the counted items only, and later runs subtract just the sales after the
+  count. A re-sync of an earlier day leaves items counted on a later day untouched.
+- **Resale goods are never deducted on sale** (found 2026-12-27): deduction follows `recipes` only and no
+  resale product has recipe rows, so their stock changes only through deliveries and counts.
+- **Data fix 2026-12-27** (backup `data/backups/cafe-20261227-184615-datafix.db`): bag products linked and
+  1 kg bags got their own ingredients, Gera 250g 124.23 → 33.21 and Nyagishiru 250g 149 → 35 (both held the
+  1 kg price), recipes added for Decaf variants and Extra Espresso. "… Copy" products were test entries,
+  removed from GoPOS by the owner: do not give them recipes.
 
 ## Response compression
 The app gzips responses itself (`GZipMiddleware` in `app/main.py`): the host nginx does not, and it is shared with
