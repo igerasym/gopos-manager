@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import os
+import re
 import time
 
 from fastapi import Request
@@ -34,6 +35,9 @@ ROLE_ACCESS = {
 # Inside an otherwise allowed prefix (e.g. /inventory), these stay admin-only:
 # an uploaded invoice carries supplier prices and, once confirmed, updates ingredient prices.
 ADMIN_ONLY_PATHS = ['/inventory/upload']
+# Destroying or rewriting history: deleting an ingredient (takes its recipes and history with it) and
+# changing a saved stock count (overwrites today's stock). `[^/]+`, not digits: '+1' is an int too.
+ADMIN_ONLY_RE = re.compile(r'^/(ingredients/delete/|inventory/count/[^/]+/(update|add|delete))')
 
 
 def hash_password(password: str) -> str:
@@ -105,7 +109,7 @@ def can_access(user: dict, path: str) -> bool:
     allowed = ROLE_ACCESS[role]
     if allowed is None:  # admin
         return True
-    if any(path.startswith(p) for p in ADMIN_ONLY_PATHS):
+    if ADMIN_ONLY_RE.match(path) or any(path.startswith(p) for p in ADMIN_ONLY_PATHS):
         return False
     return any(path.startswith(p) for p in allowed)
 

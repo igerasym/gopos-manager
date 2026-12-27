@@ -10,6 +10,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from app import gopos_api
+from app.auth import is_admin
 from app.db import get_db
 from app.gopos_api import warsaw_today
 from app.gopos_sync import day_consumption
@@ -136,7 +137,7 @@ async def save_stock_count(request: Request):
 
     db.commit()
     db.close()
-    return RedirectResponse(f'/inventory/count/{count_id}', status_code=303)
+    return RedirectResponse(f'/inventory/count/{count_id}?saved=1', status_code=303)
 
 
 @router.get('/inventory/count/{count_id}', response_class=HTMLResponse)
@@ -171,6 +172,7 @@ async def stock_count_detail(request: Request, count_id: int):
 
     return templates.TemplateResponse(request, 'stock_count_detail.html', context={
         'count': count, 'items': items, 'total_diff_value': total_diff_value,
+        'is_admin': is_admin(request),
         'short_count': sum(1 for d in items if d['status'] == 'short'),
         'all_ingredients': all_ingredients,
     })
