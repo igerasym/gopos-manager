@@ -36,7 +36,27 @@ def deduct_inventory(date: str):
     log.info(f'Inventory deducted for {date}')
 
 
+def day_consumption(db, date: str) -> dict:
+    """{ingredient_id: amount the recipes say this day's sales used}."""
+    rows = db.execute('''
+        SELECT r.ingredient_id, SUM(r.amount * s.quantity) AS total
+        FROM sales s JOIN recipes r ON r.product_name = s.product_name
+        WHERE s.date = ? GROUP BY r.ingredient_id
+    ''', (date,)).fetchall()
+    return {r['ingredient_id']: r['total'] or 0 for r in rows}
+
+
 def _deduct(db, date: str):
+    # A count on a LATER business day already reflects everything sold on `date`: leave those
+    # ingredients (and their deduction rows) alone, or a re-sync would take the same sales twice.
+    frozen = {r[0] for r in db.execute(
+        'SELECT i.ingredient_id FROM stock_count_items i JOIN stock_counts c ON c.id = i.stock_count_id '
+        'WHERE c.date > ?', (date,))}
+    # A count ON `date` already includes what was sold before it (the last count wins).
+    counted_at = {r['ingredient_id']: r['consumed_before'] or 0 for r in db.execute(
+        'SELECT i.ingredient_id, i.consumed_before FROM stock_count_items i '
+        'JOIN stock_counts c ON c.id = i.stock_count_id WHERE c.date = ? ORDER BY i.id', (date,))}
+
     # Reverse previous deduction for this date (if any)
     prev = db.execute(
         'SELECT ingredient_id, SUM(amount) as total '
@@ -44,35 +64,25 @@ def _deduct(db, date: str):
         (date,)
     ).fetchall()
     for p in prev:
+        if p['ingredient_id'] in frozen:
+            continue
         db.execute(
             'UPDATE ingredients SET quantity = quantity + ? WHERE id = ?',
             (p['total'], p['ingredient_id'])
         )
-    db.execute('DELETE FROM inventory_deductions WHERE date = ?', (date,))
+        db.execute('DELETE FROM inventory_deductions WHERE date = ? AND ingredient_id = ?',
+                   (date, p['ingredient_id']))
 
     # Deduct based on current sales
-    rows = db.execute(
-        'SELECT product_name, quantity FROM sales WHERE date = ?', (date,)
-    ).fetchall()
-
-    for row in rows:
-        recipes = db.execute('''
-            SELECT r.ingredient_id, r.amount, i.name
-            FROM recipes r JOIN ingredients i ON r.ingredient_id = i.id
-            WHERE r.product_name = ?
-        ''', (row['product_name'],)).fetchall()
-
-        for recipe in recipes:
-            total = recipe['amount'] * row['quantity']
-            cur = db.execute('SELECT quantity FROM ingredients WHERE id = ?',
-                             (recipe['ingredient_id'],)).fetchone()
-            on_hand = max(0.0, cur['quantity'] or 0) if cur else 0.0
-            applied = min(total, on_hand)
-            db.execute(
-                'UPDATE ingredients SET quantity = quantity - ? WHERE id = ?',
-                (applied, recipe['ingredient_id'])
-            )
-            db.execute(
-                'INSERT INTO inventory_deductions (date, ingredient_id, amount) VALUES (?, ?, ?)',
-                (date, recipe['ingredient_id'], applied)
-            )
+    for ing_id, used in day_consumption(db, date).items():
+        if ing_id in frozen:
+            continue
+        total = max(0.0, used - counted_at.get(ing_id, 0))
+        cur = db.execute('SELECT quantity FROM ingredients WHERE id = ?', (ing_id,)).fetchone()
+        on_hand = max(0.0, cur['quantity'] or 0) if cur else 0.0
+        applied = min(total, on_hand)
+        db.execute('UPDATE ingredients SET quantity = quantity - ? WHERE id = ?', (applied, ing_id))
+        db.execute(
+            'INSERT INTO inventory_deductions (date, ingredient_id, amount) VALUES (?, ?, ?)',
+            (date, ing_id, applied)
+        )

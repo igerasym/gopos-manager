@@ -279,6 +279,8 @@ def init_db():
     # ingredient units per invoice unit (a 15 kg crate = 15): see services/pack_pricing.py
     _add_column(db, 'ingredient_mappings', 'pack_factor', 'REAL')
     _add_column(db, 'invoice_items_pending', 'pack_factor', 'REAL')   # the model's guess, kept for a manual confirm
+    # what the day's sales had already used when the item was counted (see gopos_sync._deduct)
+    _add_column(db, 'stock_count_items', 'consumed_before', 'REAL DEFAULT 0')
     _add_column(db, 'ingredients', 'kind', "TEXT NOT NULL DEFAULT 'raw'")
     _add_column(db, 'deliveries', 'supplier_id', 'INTEGER REFERENCES suppliers(id)')
     _add_column(db, 'pos_products', 'gopos_item_id', 'INTEGER')
