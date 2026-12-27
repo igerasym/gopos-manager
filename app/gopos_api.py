@@ -243,7 +243,24 @@ def _money(item: dict, key: str) -> float:
     return (item.get(key) or {}).get('amount', 0) or 0
 
 
-def order_lines(order: dict) -> list:
+# Sales line of the cup by the drink's size: GoPOS has one 'To-go cup' modifier for every size, so
+# the size comes from the drink it is attached to. No size (and the cup rung up on its own) = medium,
+# which keeps the GoPOS name. Each line name has its own recipe (cup + lid).
+CUP_MARKER = 'to-go cup'
+CUP_LINES = {'big': 'To-go cup big', 'small': 'To-go cup small'}
+
+
+def cup_sizes() -> dict:
+    """{product_name: 'big' | 'small'} as set in the tech cards."""
+    db = get_db()
+    try:
+        return {r['product_name']: r['cup_size'] for r in db.execute(
+            "SELECT product_name, cup_size FROM recipe_cards WHERE cup_size != ''")}
+    finally:
+        db.close()
+
+
+def order_lines(order: dict, sizes: Optional[dict] = None) -> list:
     """The order's ACTIVE items with their modifiers (GoPOS `sub_items`) split out as lines of
     their own, so "Cappuccino + Milk oatmeal + To-go cup" becomes three sales lines.
 
@@ -268,19 +285,22 @@ def order_lines(order: dict) -> list:
         parts += [(s, _money(s, 'sub_total_price'), (s.get('quantity', 1) or 1) * qty) for s in subs]
         for src, part_before, part_qty in parts:
             part_paid = round(paid * part_before / before, 2) if before else 0
-            lines.append({'name': src.get('name'), 'item_id': src.get('item_id'), 'quantity': part_qty,
+            name = src.get('name')
+            if src is not it and (name or '').lower() == CUP_MARKER:
+                name = CUP_LINES.get((sizes or {}).get(it.get('name')), name)
+            lines.append({'name': name, 'item_id': src.get('item_id'), 'quantity': part_qty,
                           'status': 'ACTIVE', 'sub_total_price': {'amount': round(part_before, 2)},
                           'total_price': {'amount': part_paid}})
     return lines
 
 
-def order_item_amounts(order: dict, tax_rates: dict) -> list:
+def order_item_amounts(order: dict, tax_rates: dict, sizes: Optional[dict] = None) -> list:
     """[(line, amounts)] for the order's ACTIVE items and their modifiers (`order_lines`), with net
     values that add up to the order's own total_price_net: lines whose VAT rate is unknown
     (variants/modifiers not in the catalog) share whatever net is left after the known lines,
     pro rata to what was paid.
     """
-    active = order_lines(order)
+    active = order_lines(order, sizes)
     rows = [(it, item_amounts(it, order, tax_rates)) for it in active]
     unknown = [(it, a) for it, a in rows if it.get('item_id') not in tax_rates]
     order_net = (order.get('total_price_net') or {}).get('amount')
@@ -307,11 +327,12 @@ def sync_orders_for_date(date_str: str, orders: Optional[list] = None) -> int:
     log.info(f'Got {len(all_orders)} orders for {date_str}')
 
     tax_rates = get_item_tax_rates()
+    sizes = cup_sizes()
 
     # Aggregate sales by product name
     sales_agg = {}  # product_name → {quantity, total_money, net_total, discount, net_profit}
     for order in all_orders:
-        for item, a in order_item_amounts(order, tax_rates):
+        for item, a in order_item_amounts(order, tax_rates, sizes):
             name = item.get('name')
             if not name:
                 continue
@@ -557,13 +578,15 @@ def sync_writeoffs_for_date(date_str: str, orders: Optional[list] = None):
     """
     all_orders = fetch_closed_orders(date_str, DAY_SYNC_INCLUDE) if orders is None else orders
 
+    sizes = cup_sizes()
+
     # Find write-off orders
     writeoff_agg = {}  # product_name → quantity
     for order in all_orders:
         promo_names = {(p.get('name') or '').strip().lower() for p in order.get('promotions') or []}
         if not promo_names.intersection(WRITEOFF_PROMOTION_NAMES):
             continue
-        for item in order_lines(order):  # modifiers (milk, Iced, ...) of a written-off drink count too
+        for item in order_lines(order, sizes):  # modifiers (milk, Iced, ...) of a written-off drink count too
             name = (item.get('name') or '').strip()
             if not name:
                 continue

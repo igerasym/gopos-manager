@@ -87,7 +87,7 @@ async def gopos_webhook(request: Request):
 def _process_order_webhook(order_id: str):
     """Fetch order from API and add it to sales once, if closed."""
     try:
-        from app.gopos_api import api_get, business_date, get_item_tax_rates, order_item_amounts
+        from app.gopos_api import api_get, business_date, get_item_tax_rates, order_item_amounts, cup_sizes
 
         data = api_get(f'orders/{order_id}', {'include': 'items,items.product'})
         order = data.get('data', data) if isinstance(data, dict) else data
@@ -103,7 +103,7 @@ def _process_order_webhook(order_id: str):
         date_str = business_date(closed_at)
 
         tax_rates = get_item_tax_rates()
-        rows = [(item, a) for item, a in order_item_amounts(order, tax_rates) if item.get('name')]
+        rows = [(item, a) for item, a in order_item_amounts(order, tax_rates, cup_sizes()) if item.get('name')]
 
         db = get_db()
         try:
