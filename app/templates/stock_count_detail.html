@@ -45,7 +45,7 @@ form:focus-within .save-btn { opacity: 1; }
 <div class="card">
     <div class="card-header">
         <div class="card-title">Підраховані позиції</div>
-        <div class="card-subtitle">Натисніть на кількість для редагування</div>
+        {% if is_admin %}<div class="card-subtitle">Натисніть на кількість для редагування</div>{% endif %}
     </div>
     <table>
         <thead>
@@ -65,11 +65,15 @@ form:focus-within .save-btn { opacity: 1; }
                 <td class="text-muted">{{ i['unit'] }}</td>
                 <td class="text-right text-muted">{{ '{:.1f}'.format(i['expected']) }}</td>
                 <td class="text-right">
+                    {% if is_admin %}
                     <form method="post" action="/inventory/count/{{ count['id'] }}/update" style="display:inline-flex; align-items:center; gap:3px;">
                         <input type="hidden" name="item_id" value="{{ i['id'] }}">
                         <input type="number" name="actual" value="{{ i['actual'] }}" step="0.01" class="edit-qty">
                         <button class="btn btn-primary save-btn" type="submit" style="padding:2px 6px; font-size:.7em;">✓</button>
                     </form>
+                    {% else %}
+                    {{ i['actual'] }}
+                    {% endif %}
                 </td>
                 <td class="text-right {{ 'diff-positive' if i['status'] == 'over' else 'diff-negative' if i['status'] == 'short' else 'diff-zero' }}">
                     {{ '{:+.1f}'.format(i['difference']) if i['status'] != 'match' else '0.0' }}
@@ -90,12 +94,13 @@ form:focus-within .save-btn { opacity: 1; }
 </div>
 
 <!-- Add missing item -->
+{% if is_admin %}
 <div class="card" style="margin-top: 16px;">
     <div class="card-header"><div class="card-title">Додати позицію до підрахунку</div></div>
     <form class="form-row" method="post" action="/inventory/count/{{ count['id'] }}/add">
         <div class="form-group" style="flex:2;">
             <label>Інгредієнт</label>
-            <select name="ingredient_id" class="form-control" required>
+            <select name="ingredient_id" class="form-control" required data-search>
                 <option value="">— Обрати —</option>
                 {% for i in all_ingredients %}
                 <option value="{{ i['id'] }}">{{ i['name'] }} ({{ i['unit'] }})</option>
@@ -109,5 +114,13 @@ form:focus-within .save-btn { opacity: 1; }
         <button class="btn btn-primary btn-sm" type="submit">+ Додати</button>
     </form>
 </div>
+{% endif %}
 
+{% endblock %}
+
+{% block extra_js %}
+<script>
+// The count reached the server: drop the phone's draft of it (see stock_count.html).
+if (new URLSearchParams(location.search).has('saved')) localStorage.removeItem('stock-count-draft');
+</script>
 {% endblock %}

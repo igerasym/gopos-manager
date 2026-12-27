@@ -29,3 +29,14 @@ def test_cookie_tampered():
 def test_cookie_empty():
     assert verify_cookie('') is None
     assert verify_cookie(None) is None
+
+
+def test_history_rewriting_actions_are_admin_only():
+    from app.auth import can_access
+    barista, admin = {"role": "barista"}, {"role": "admin"}
+    for path in ("/ingredients/delete/5", "/inventory/count/1/update", "/inventory/count/+1/add",
+                 "/inventory/count/1/delete"):
+        assert not can_access(barista, path), path
+        assert can_access(admin, path), path
+    for path in ("/inventory/count", "/inventory/count/1", "/ingredients/edit/5", "/inventory/delivery"):
+        assert can_access(barista, path), path

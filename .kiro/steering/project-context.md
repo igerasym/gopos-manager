@@ -354,6 +354,9 @@ before trusting a price.
 
 ## Pages & Features
 
+- Admin only (`ADMIN_ONLY_RE` in `auth.py`): deleting ingredients; editing, adding to or deleting a saved
+  stock count. The count page keeps a draft in the browser's localStorage until the count is saved.
+
 - Takeaway cups: the drink's tech card sets `recipe_cards.cup_size` (big / medium / small). On sync and
   webhook the `To-go cup` modifier is stored as `To-go cup big` / `To-go cup small` (`gopos_api.CUP_LINES`);
   medium and a cup rung up on its own stay `To-go cup`. Each of those three names has a recipe (cup + lid),

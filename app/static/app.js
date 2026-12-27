@@ -3,6 +3,33 @@ function esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
+// Lower case without diacritics, so 'losos' finds 'Łosoś'.
+function foldText(s) {
+    return String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l');
+}
+
+/* <select data-search>: a search box above a long list. The options are rebuilt, not hidden,
+   because phone pickers ignore hidden options. */
+document.querySelectorAll('select[data-search]').forEach(select => {
+    const all = [...select.options];
+    const box = document.createElement('input');
+    box.type = 'search';
+    box.className = 'form-control';
+    box.placeholder = 'Пошук…';
+    box.style.marginBottom = '4px';
+    select.before(box);
+    box.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });
+    box.addEventListener('input', () => {
+        const q = foldText(box.value.trim());
+        const chosen = select.value;
+        const found = all.filter(o => o.value && foldText(o.textContent).includes(q));
+        select.replaceChildren(...all.filter(o => !o.value || found.includes(o)));
+        // one match is the answer; otherwise keep the choice only if it is still listed
+        select.value = found.length === 1 ? found[0].value : (found.some(o => o.value === chosen) ? chosen : '');
+        select.dispatchEvent(new Event('change'));
+    });
+});
+
 /* Universal confirmation modal */
 function openModal(options) {
     const modal = document.getElementById('confirm-modal');

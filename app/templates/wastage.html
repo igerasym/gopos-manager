@@ -139,7 +139,7 @@
         <form method="post" action="/wastage/add">
             <div class="form-group" style="margin-bottom:12px;">
                 <label>Інгредієнт</label>
-                <select name="ingredient_id" class="form-control" required>
+                <select name="ingredient_id" class="form-control" required data-search>
                     <option value="">— Обрати —</option>
                     {% for i in ingredients %}
                     <option value="{{ i['id'] }}">{{ i['name'] }} ({{ i['unit'] }})</option>
