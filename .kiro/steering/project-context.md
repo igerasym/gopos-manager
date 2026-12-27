@@ -159,6 +159,10 @@ Anna Hulvanska (NIP: 9512616602). The user (Yaroslav) is the developer/co-owner.
   taken off (stock is clamped at 0), so re-runs don't inflate stock. Known gap (not fixed yet): a stock
   count mid-day is followed by that whole day's deduction, so counted stock ends up too low.
 
+## Response compression
+The app gzips responses itself (`GZipMiddleware` in `app/main.py`): the host nginx does not, and it is shared with
+CatchMyAction, so compression stays in the app. `/recipes` went from ~546 KB to ~24 KB on the wire.
+
 ## Database Schema
 - **sales**: date, product_name, quantity, total_money, net_total, discount, net_profit. UNIQUE(date, product_name).
   Meaning (same as the old GoPos export, fixed for API data in Nov 2026):

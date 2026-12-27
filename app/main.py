@@ -6,6 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 
 from app.db import init_db, enable_wal
 from app.auth import get_current_user, can_access, create_default_admin, check_session_secret
@@ -155,6 +156,9 @@ class AuthMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 app.add_middleware(AuthMiddleware)
+# The server is in Oregon, the cafe in Warsaw (~190 ms round trip) and pages with dropdowns reach
+# 500-1000 KB; uncompressed they arrive visibly in pieces. nginx on the shared host does not gzip.
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 for r in (auth, dashboard, inventory, invoice, recipes, sub_recipes, stock_count, users, sync, expenses, invoices_gdrive, webhook, wastage, attention):
     app.include_router(r.router)
