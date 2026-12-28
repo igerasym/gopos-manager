@@ -181,6 +181,7 @@
         <div class="card-title">📄 Фактури {% if pending_invoices %}<span style="color:#fbbf24; font-size:.85em;">· {{ pending_invoices|length }} чекають</span>{% endif %}</div>
         <div style="display:flex; gap:8px;">
             {% if ksef_enabled %}
+            <a class="btn btn-outline btn-sm" href="/expenses/products">Нові товари</a>
             <form method="post" action="/expenses/ksef-sync" style="display:inline;">
                 <input type="hidden" name="month" value="{{ current_month }}">
                 <button class="btn btn-outline btn-sm" type="submit" title="Завантажується у фоні кілька хвилин, потім оновіть сторінку">⬇ KSeF</button>

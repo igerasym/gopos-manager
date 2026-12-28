@@ -355,8 +355,14 @@ before trusting a price.
 ## KSeF (`app/ksef.py`)
 - Incoming invoices via KSeF API 2.0 with a read-only token: `KSEF_TOKEN`, `KSEF_NIP` in `.env`, optional
   `KSEF_FROM` (default: 1st of the previous month). Daily job + "⬇ KSeF" button on Expenses.
-- Rows in `parsed_invoices` with `file_id='ksef:<number>'`, always pending; no LLM, no stock changes.
-  Line prices are converted to GROSS. Same number + amount as a Drive invoice = stored as duplicate.
+- Rows in `parsed_invoices` with `file_id='ksef:<number>'`; no LLM. Line prices are converted to GROSS.
+  Same number + amount as a Drive invoice = stored as duplicate.
+- Expenses: booked automatically only for a seller approved once before (`ksef_sellers`), never for a
+  correction, a non-PLN invoice or an amount already present that month.
+- Stock and prices (`services/intake.py`): only products confirmed once at `/expenses/products`
+  (`supplier_products`, keyed by GTIN else seller+name, with units per invoice unit). Nothing before
+  `KSEF_STOCK_FROM` or on/before a stock count of that ingredient is added. ✗ on an invoice takes its stock back.
+  With KSeF configured the Drive/PDF flow no longer creates deliveries.
 - Rate limits: 64 invoice downloads an hour, so at most 60 per run; the rest come next run.
 
 ## Pages & Features

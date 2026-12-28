@@ -136,6 +136,7 @@ async def delete_ingredient(ingredient_id: int):
     db.execute('DELETE FROM deliveries WHERE ingredient_id = ?', (ingredient_id,))
     db.execute('DELETE FROM inventory_deductions WHERE ingredient_id = ?', (ingredient_id,))
     db.execute('DELETE FROM stock_count_items WHERE ingredient_id = ?', (ingredient_id,))
+    db.execute('DELETE FROM supplier_products WHERE ingredient_id = ?', (ingredient_id,))
     # Remove sub-recipe if this ingredient is one
     db.execute('DELETE FROM sub_recipe_items WHERE sub_recipe_id IN (SELECT id FROM sub_recipes WHERE ingredient_id = ?)', (ingredient_id,))
     db.execute('DELETE FROM sub_recipes WHERE ingredient_id = ?', (ingredient_id,))

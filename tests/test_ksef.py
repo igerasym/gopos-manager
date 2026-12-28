@@ -17,6 +17,13 @@ def meta(n, number, gross):
             'seller': {'name': 'MAKRO'}, 'currency': 'PLN'}
 
 
+@pytest.fixture(autouse=True)
+def quiet_telegram(monkeypatch):
+    sent = []
+    monkeypatch.setattr('app.telegram_bot.send_message', lambda text, *a, **k: sent.append(text))
+    return sent
+
+
 class Fake:
     def __init__(self, invoices, fail_after=None):
         self.invoices, self.downloads, self.fail_after = invoices, [], fail_after
@@ -88,3 +95,80 @@ def test_expenses_page_shows_ksef_rows_without_drive_link(monkeypatch):
     monkeypatch.setenv('KSEF_NIP', '1')
     html = TestClient(app).get('/expenses?month=2026-12', cookies={'session': sign_cookie('admin')}).text
     assert 'action="/expenses/ksef-sync"' in html and 'file/d/ksef:' not in html and 'KSeF' in html
+
+
+def admin_client():
+    from fastapi.testclient import TestClient
+    from app.auth import hash_password, sign_cookie
+    from app.main import app
+    db = app_db.get_db()
+    db.execute('INSERT OR IGNORE INTO users (username, password_hash, role, display_name) VALUES (?,?,?,?)',
+               ('admin', hash_password('a' * 12), 'admin', 'A'))
+    db.commit()
+    db.close()
+    return TestClient(app, cookies={'session': sign_cookie('admin')})
+
+
+def one(sql, *args):
+    db = app_db.get_db()
+    row = db.execute(sql, args).fetchone()
+    db.close()
+    return row[0] if row else None
+
+
+def test_stock_follows_confirmed_products_only(quiet_telegram):
+    db = app_db.get_db()
+    milk = db.execute("INSERT INTO ingredients (name, unit, quantity, min_quantity, unit_price) "
+                      "VALUES ('Migdal', 'L', 1, 0, 8)").lastrowid
+    db.commit()
+    db.close()
+    client = admin_client()
+
+    ksef.sync(Fake([meta('a1', 'A-1', 173.32)]), dt.date(2026, 12, 1), pause=0)
+    assert one('SELECT COUNT(*) FROM deliveries') == 0
+    assert 'ALPRO 750ML' in client.get('/expenses/products').text
+    key = 'name:MAKRO:ALPRO 750ML'
+    # factor 8 would make the price 0.79 zł/L instead of about 8: refused until "price is right"
+    client.post('/expenses/products', data={'key': key, 'action': 'save', 'ingredient_id': milk, 'factor': '8'})
+    assert one('SELECT COUNT(*) FROM supplier_products') == 0
+    client.post('/expenses/products', data={'key': key, 'action': 'save', 'ingredient_id': milk, 'factor': '0,75'})
+    assert one('SELECT quantity FROM ingredients WHERE id = ?', milk) == 7   # 1 + 8 x 0.75
+    assert round(one('SELECT unit_price FROM ingredients WHERE id = ?', milk), 2) == 8.39
+    assert 'ALPRO 750ML' not in client.get('/expenses/products').text
+
+    # the next invoice books itself, but a seller nobody approved stays pending
+    ksef.sync(Fake([meta('a2', 'A-2', 173.33)]), dt.date(2026, 12, 1), pause=0)
+    assert one('SELECT quantity FROM ingredients WHERE id = ?', milk) == 13
+    assert one('SELECT COUNT(*) FROM expenses') == 0
+    first = one("SELECT id FROM parsed_invoices WHERE file_id = 'ksef:a1'")
+    client.post(f'/expenses/approve-invoice/{first}', data={'category': 'Продукти'})
+    ksef.sync(Fake([meta('a3', 'A-3', 99)]), dt.date(2026, 12, 1), pause=0)
+    assert one("SELECT expense_status FROM parsed_invoices WHERE file_id = 'ksef:a3'") == 'added'
+    assert one('SELECT COUNT(*) FROM expenses') == 2
+    assert 'KSeF: нових фактур 1' in quiet_telegram[-1]
+
+    # skipping an invoice takes its stock back
+    second = one("SELECT id FROM parsed_invoices WHERE file_id = 'ksef:a2'")
+    before = one('SELECT quantity FROM ingredients WHERE id = ?', milk)
+    client.post(f'/expenses/skip-invoice/{second}')
+    assert one('SELECT quantity FROM ingredients WHERE id = ?', milk) == before - 6
+
+
+def test_stock_ignores_goods_already_counted_old_invoices_and_corrections(monkeypatch):
+    db = app_db.get_db()
+    milk = db.execute("INSERT INTO ingredients (name, unit, quantity, min_quantity, unit_price) "
+                      "VALUES ('Migdal', 'L', 5, 0, 8)").lastrowid
+    db.execute("INSERT INTO supplier_products (key, ingredient_id, factor) VALUES ('name:MAKRO:ALPRO 750ML', ?, 0.75)", (milk,))
+    count = db.execute("INSERT INTO stock_counts (date) VALUES ('2026-12-10')").lastrowid
+    db.execute('INSERT INTO stock_count_items (stock_count_id, ingredient_id, expected, actual, difference) '
+               'VALUES (?, ?, 0, 5, 0)', (count, milk))
+    db.commit()
+    db.close()
+    ksef.sync(Fake([meta('c1', 'C-1', 1)]), dt.date(2026, 12, 1), pause=0)  # issued on the count day
+    later = dict(meta('c2', 'C-2', 2), issueDate='2026-12-12', invoiceType='Kor')
+    ksef.sync(Fake([later]), dt.date(2026, 12, 1), pause=0)
+    monkeypatch.setenv('KSEF_STOCK_FROM', '2026-12-20')
+    ksef.sync(Fake([dict(meta('c3', 'C-3', 3), issueDate='2026-12-15')]), dt.date(2026, 12, 1), pause=0)
+    assert one('SELECT COUNT(*) FROM deliveries') == 0
+    ksef.sync(Fake([dict(meta('c4', 'C-4', 4), issueDate='2026-12-21')]), dt.date(2026, 12, 1), pause=0)
+    assert one('SELECT quantity FROM ingredients WHERE id = ?', milk) == 11

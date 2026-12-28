@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 import requests
 
 from app.db import get_db
+from app.services import intake
 
 log = logging.getLogger(__name__)
 
@@ -124,7 +125,7 @@ def parse_lines(xml: bytes) -> list:
         quantity = _num(f.get('P_8B'))
         unit_price = total / quantity if quantity else 0.0
         if f.get('P_7'):
-            lines.append({'name': f['P_7'], 'quantity': quantity, 'unit': f.get('P_8A', ''),
+            lines.append({'name': f['P_7'], 'gtin': f.get('GTIN', ''), 'quantity': quantity, 'unit': f.get('P_8A', ''),
                           'unit_price': round(unit_price, 4), 'total': round(total, 2), 'vat': vat})
     return lines
 
@@ -153,22 +154,62 @@ def _store(db, meta: dict, items: list, status: str):
     from app.gdrive_invoices import classify_vendor
 
     seller = (meta.get('seller') or {}).get('name') or '—'
+    nip = (meta.get('seller') or {}).get('nip') or seller
     category, name = classify_vendor(seller, '')
     month = meta['issueDate'][:7]
     gross = meta.get('grossAmount') or 0
     currency = meta.get('currency') or 'PLN'
+    correction = (meta.get('invoiceType') or '').startswith('Kor')
+    # a correction repeats the lines with new values: booking them would add the goods twice
+    if correction or currency != 'PLN':
+        items = [dict(i, no_stock=True) for i in items]
+    known = db.execute('SELECT category, name FROM ksef_sellers WHERE nip = ?', (nip,)).fetchone()
+    if known:
+        category, name = known['category'], known['name']
+    similar = status == 'pending' and _similar_amount(db, month, gross)
+    # booked without asking only for a seller a person has approved before, with nothing unusual
+    auto = status == 'pending' and known and not similar and not correction and currency == 'PLN'
     if currency != 'PLN':
         name += f' ({currency}, перевірте суму)'
-    if status == 'pending' and _similar_amount(db, month, gross):
+    if correction:
+        name += ' (коригувальна)'
+    if similar:
         name += ' ⚠ схожа сума вже є'
-    db.execute('''
+    cur = db.execute('''
         INSERT OR IGNORE INTO parsed_invoices
         (file_id, file_name, invoice_number, folder, month, vendor, category, total, items_json,
-         parse_status, expense_status)
-        VALUES (?, ?, ?, 'KSeF', ?, ?, ?, ?, ?, ?, ?)
+         parse_status, expense_status, seller_nip, issue_date)
+        VALUES (?, ?, ?, 'KSeF', ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ''', (f"ksef:{meta['ksefNumber']}", f"{seller} {meta.get('invoiceNumber', '')}", meta.get('invoiceNumber', ''),
           month, name, category, gross, json.dumps(items, ensure_ascii=False),
-          'duplicate' if status == 'duplicate' else 'parsed', 'skipped' if status == 'duplicate' else 'pending'))
+          'duplicate' if status == 'duplicate' else 'parsed', 'skipped' if status == 'duplicate' else 'pending',
+          nip, meta['issueDate']))
+    if not cur.rowcount:
+        return None
+    invoice_id = cur.lastrowid
+    if auto:
+        expense = db.execute(
+            'INSERT INTO expenses (name, category, amount, month, recurring, note) VALUES (?, ?, ?, ?, 0, ?)',
+            (name, category, gross, month, f"Фактура #{meta.get('invoiceNumber', '')}"))
+        db.execute("UPDATE parsed_invoices SET expense_status = 'added', expense_id = ? WHERE id = ?",
+                   (expense.lastrowid, invoice_id))
+    return {'id': invoice_id, 'auto': bool(auto), 'total': gross}
+
+
+def _notify(new: int, report: dict, to_confirm: int):
+    from html import escape
+    lines = [f"🧾 <b>KSeF: нових фактур {new}</b> на {report['total']:,.2f} zł",
+             f"у витрати додано самі: {report['auto']}, чекають підтвердження: {new - report['auto']}",
+             f"на склад: {report['stock']} позицій, нових товарів без прив'язки: {to_confirm}"]
+    if report['suspicious']:
+        lines.append('⚠ дивна ціна, на склад не додано: ' + escape(', '.join(report['suspicious'][:5])))
+    if report['alerts']:
+        lines += ['', '<b>Зміна цін</b>'] + report['alerts'][:10]
+    try:
+        from app.telegram_bot import send_message
+        send_message('\n'.join(lines))
+    except Exception as e:
+        log.warning(f'KSeF summary not sent: {type(e).__name__}')
 
 
 def default_since() -> dt.date:
@@ -189,6 +230,7 @@ def sync(client=None, since: dt.date = None, pause: float = DOWNLOAD_PAUSE) -> d
             client.login()
         found = client.incoming(since or default_since())
         db = get_db()
+        report = {'total': 0.0, 'auto': 0, 'stock': 0, 'suspicious': [], 'alerts': []}
         try:
             known = {r['file_id'] for r in db.execute("SELECT file_id FROM parsed_invoices WHERE folder = 'KSeF'")}
             todo = []
@@ -214,9 +256,18 @@ def sync(client=None, since: dt.date = None, pause: float = DOWNLOAD_PAUSE) -> d
                         raise
                     result['left'] = len(todo) - i
                     break
-                _store(db, meta, items, 'pending')
+                stored = _store(db, meta, items, 'pending')
+                if stored:
+                    booked = intake.apply_invoice(db, stored['id'])
+                    report['total'] += stored['total']
+                    report['auto'] += stored['auto']
+                    report['stock'] += booked['added']
+                    report['suspicious'] += booked['suspicious']
+                    report['alerts'] += booked['alerts']
+                    result['new'] += 1
                 db.commit()   # one by one: a later failure keeps what is already fetched
-                result['new'] += 1
+            if result['new']:
+                _notify(result['new'], report, len(intake.unconfirmed_products(db)))
         finally:
             db.close()
         log.info(f'KSeF sync: {result}')

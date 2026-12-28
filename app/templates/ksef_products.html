@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block extra_style %}
+.product { border-bottom: 1px solid var(--border); padding: 12px 0; }
+.product-name { font-weight: 600; }
+.product-meta { font-size: .82em; color: var(--text-secondary); margin-bottom: 8px; }
+.product form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+.product .pick { flex: 2 1 220px; min-width: 0; }
+.product .pick .form-control { width: 100%; max-width: 100%; }
+.product .size { flex: 0 0 120px; }
+.product label.sure { font-size: .8em; display: flex; gap: 4px; align-items: center; }
+{% endblock %}
+
+{% block content %}
+<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+    <h2 style="margin:0;">Нові товари з фактур {% if left %}<span class="text-muted">({{ left }})</span>{% endif %}</h2>
+    <a href="/expenses" class="btn btn-outline btn-sm">← Витрати</a>
+</div>
+<p class="text-muted" style="font-size:.9em;">
+    Підтвердіть кожен товар один раз. Далі він сам додаватиметься на склад.
+    «Скільки в 1 шт» — це скільки кг, л або штук складу в одній одиниці з фактури (молоко 1 л → 1, масло 200 г → 0.2, ящик яєць 90 → 90).
+</p>
+{% if msg %}<div class="card" style="padding:10px 20px; margin-bottom:12px;">{{ msg }}</div>{% endif %}
+
+<div class="card">
+    {% for p in products %}
+    <div class="product">
+        <div class="product-name">{{ p['name'] }}</div>
+        <div class="product-meta">{{ p['vendor'] }} · {{ p['date'] }} · {{ p['quantity'] }} {{ p['unit'] }} по {{ '{:.2f}'.format(p['unit_price']) }} zł</div>
+        <form method="post" action="/expenses/products">
+            <input type="hidden" name="key" value="{{ p['key'] }}">
+            <div class="pick">
+                <select name="ingredient_id" class="form-control" data-search>
+                    <option value="">— інгредієнт —</option>
+                    {% for i in ingredients %}<option value="{{ i['id'] }}" {{ 'selected' if i['id'] == p['ingredient_id'] }}>{{ i['name'] }} ({{ i['unit'] }})</option>{% endfor %}
+                </select>
+            </div>
+            <div class="size">
+                <input name="factor" class="form-control" inputmode="decimal" placeholder="скільки в 1 шт" value="{{ p['factor'] or '' }}">
+            </div>
+            <label class="sure"><input type="checkbox" name="sure" value="1"> ціна правильна</label>
+            <button class="btn btn-primary btn-sm" type="submit" name="action" value="save">✓ Підтвердити</button>
+            <button class="btn btn-outline btn-sm" type="submit" name="action" value="skip">Не склад</button>
+        </form>
+    </div>
+    {% else %}
+    <p class="text-muted">Нових товарів немає.</p>
+    {% endfor %}
+</div>
+{% endblock %}
