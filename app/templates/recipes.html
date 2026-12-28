@@ -182,16 +182,10 @@
                 <a class="btn btn-outline btn-sm" href="/recipes/print?name={{ card['product_name']|urlencode }}" target="_blank" rel="noopener">PDF</a>
                     <form method="post" action="/recipes/photo" enctype="multipart/form-data">
                         <input type="hidden" name="product_name" value="{{ card['product_name'] }}">
-                        <label class="btn btn-outline btn-sm">{{ 'Замінити фото' if card['photo'] else 'Додати фото' }}
+                        <label class="btn btn-outline btn-sm">Фото
                             <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" hidden onchange="sendPhoto(this)">
                         </label>
                     </form>
-                    {% if card['photo'] %}
-                    <form method="post" action="/recipes/photo/delete" onsubmit="return confirm('Видалити фото?')">
-                        <input type="hidden" name="product_name" value="{{ card['product_name'] }}">
-                        <button class="btn btn-outline btn-sm" type="submit">Видалити фото</button>
-                    </form>
-                    {% endif %}
                 {% if card['category'] == 'Бар' %}
                 <form class="tech-card-cup" method="post" action="/recipes/cup">
                     <input type="hidden" name="product_name" value="{{ card['product_name'] }}">
