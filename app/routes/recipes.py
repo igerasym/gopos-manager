@@ -59,6 +59,8 @@ async def _render_recipes(request, template, exclude_categories=None, only_categ
     # Orphans = products with recipes but NO card at all (not just filtered out)
     all_card_names = {c['product_name'] for c in all_cards}
     orphan_products = sorted(set(recipe_map.keys()) - all_card_names - STOCK_ONLY_PRODUCTS) if not only_categories else []
+    # GoPOS has a second product per bun with a trailing dot: same dish, so no card of its own
+    orphan_products = [p for p in orphan_products if p.rstrip('.') not in all_card_names]
     price_map = get_selling_prices()
 
     ingredients = db.execute('SELECT id, name, unit FROM ingredients ORDER BY name').fetchall()
