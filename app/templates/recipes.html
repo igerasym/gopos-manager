@@ -183,6 +183,7 @@
                     </form>
                     {% endif %}
                 </div>
+                {% if card['category'] == 'Бар' %}
                 <form class="form-row" method="post" action="/recipes/cup">
                     <input type="hidden" name="product_name" value="{{ card['product_name'] }}">
                     <label>Стакан на виніс</label>
@@ -190,6 +191,7 @@
                         {% for value, label in cup_sizes.items() %}<option value="{{ value }}" {{ 'selected' if card['cup_size'] == value }}>{{ label }}</option>{% endfor %}
                     </select>
                 </form>
+                {% endif %}
                 <form class="form-row" method="post" action="/recipes/add" style="width:100%;">
                     <input type="hidden" name="product_name" value="{{ card['product_name'] }}">
                     <div class="form-group" style="flex:2;">

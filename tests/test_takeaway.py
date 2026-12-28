@@ -155,13 +155,15 @@ def test_cup_line_takes_the_size_of_its_drink():
 
 def test_cup_size_is_set_on_the_card_and_survives_a_resave(tmp_path, monkeypatch):
     import asyncio
+    from types import SimpleNamespace
     from app import db as app_db
     from app.gopos_api import cup_sizes
     from app.routes.recipes import save_recipe_card, set_cup_size
     monkeypatch.setattr(app_db, 'DB_PATH', tmp_path / 'cups.db')
+    req = SimpleNamespace(headers={})
     app_db.init_db()
-    asyncio.run(save_recipe_card('Latte', 'Бар', '', ''))
-    asyncio.run(set_cup_size('Latte', 'big'))
-    asyncio.run(set_cup_size('Latte', 'huge'))  # unknown value is ignored
-    asyncio.run(save_recipe_card('Latte', 'Бар', '300 ml', ''))
+    asyncio.run(save_recipe_card(req, 'Latte', 'Бар', '', ''))
+    asyncio.run(set_cup_size(req, 'Latte', 'big'))
+    asyncio.run(set_cup_size(req, 'Latte', 'huge'))  # unknown value is ignored
+    asyncio.run(save_recipe_card(req, 'Latte', 'Бар', '300 ml', ''))
     assert cup_sizes() == {'Latte': 'big'}
