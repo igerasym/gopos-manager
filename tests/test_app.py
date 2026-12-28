@@ -139,7 +139,7 @@ def test_stock_only_product_is_not_shown_as_tech_card(client, admin_cookies):
     db.close()
 
 
-def test_recipe_photo_upload_replace_delete(client, admin_cookies):
+def test_recipe_photo_upload_and_replace(client, admin_cookies):
     import io
     from PIL import Image
     from app.services import photos
@@ -172,8 +172,8 @@ def test_recipe_photo_upload_replace_delete(client, admin_cookies):
     assert upload(buf.getvalue()).status_code == 303
     second = current()
     assert second != first and photos.photo_path(first) is None
-    client.post('/recipes/photo/delete', data={'product_name': 'Photo Dish'}, cookies=admin_cookies)
-    assert current() == '' and photos.photo_path(second) is None
+    assert photos.photo_path(second) is not None
+    assert f'/recipes/photo/{second}' in client.get('/recipes/print?name=Photo%20Dish', cookies=admin_cookies).text
     assert photos.photo_path('../cafe.db') is None
 
 

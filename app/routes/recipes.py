@@ -135,7 +135,7 @@ async def save_recipe_card(request: Request,
 
 
 def _set_photo(product_name: str, filename: str) -> bool:
-    """Point the card at `filename` ('' = no photo) and remove the file it replaces."""
+    """Point the card at `filename` and remove the file it replaces."""
     db = get_db()
     row = db.execute('SELECT photo FROM recipe_cards WHERE product_name = ?', (product_name,)).fetchone()
     if row:
@@ -156,12 +156,6 @@ async def upload_photo(request: Request, product_name: str = Form(...), photo: U
                         media_type='text/plain; charset=utf-8')
     if not _set_photo(product_name, filename):
         photos.delete_photo(filename)
-    return _back(request)
-
-
-@router.post('/recipes/photo/delete')
-async def remove_photo(request: Request, product_name: str = Form(...)):
-    _set_photo(product_name, '')
     return _back(request)
 
 
