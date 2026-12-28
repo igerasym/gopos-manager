@@ -137,3 +137,41 @@ def test_stock_only_product_is_not_shown_as_tech_card(client, admin_cookies):
             # the ingredient picker may list 'Cup stock'; the product itself must not appear
             assert 'To-go cup' not in client.get(url, cookies=admin_cookies).text
     db.close()
+
+
+def test_recipe_photo_upload_replace_delete(client, admin_cookies):
+    import io
+    from PIL import Image
+    from app.services import photos
+    db = get_db()
+    db.execute("INSERT INTO recipe_cards (product_name, category) VALUES ('Photo Dish', 'Кухня')")
+    db.commit()
+    db.close()
+
+    def current():
+        db = get_db()
+        name = db.execute("SELECT photo FROM recipe_cards WHERE product_name = 'Photo Dish'").fetchone()['photo']
+        db.close()
+        return name
+
+    def upload(data):
+        return client.post('/recipes/photo', data={'product_name': 'Photo Dish'}, cookies=admin_cookies,
+                           files={'photo': ('x.png', data, 'image/png')}, follow_redirects=False)
+
+    buf = io.BytesIO()
+    Image.new('RGB', (3000, 1000), 'red').save(buf, 'PNG')
+    assert upload(buf.getvalue()).status_code == 303
+    first = current()
+    served = client.get(f'/recipes/photo/{first}', cookies=admin_cookies)
+    assert served.status_code == 200 and Image.open(io.BytesIO(served.content)).size == (1600, 533)
+    assert client.get(f'/recipes/photo/{first}', follow_redirects=False).status_code != 200  # no login
+    assert first in client.get('/recipes', cookies=admin_cookies).text
+
+    assert upload(b'<svg onload=alert(1)>').status_code == 400
+    assert current() == first
+    assert upload(buf.getvalue()).status_code == 303
+    second = current()
+    assert second != first and photos.photo_path(first) is None
+    client.post('/recipes/photo/delete', data={'product_name': 'Photo Dish'}, cookies=admin_cookies)
+    assert current() == '' and photos.photo_path(second) is None
+    assert photos.photo_path('../cafe.db') is None

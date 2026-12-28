@@ -18,6 +18,8 @@
 .tech-card-body { display: none; border-top: 1px solid var(--border); }
 .tech-card.open .tech-card-body { display: block; }
 .tech-card-ingredients { padding: 12px 20px; }
+.tech-card-photo { display: block; max-width: calc(100% - 40px); max-height: 360px; margin: 12px 20px 0; border-radius: var(--radius); }
+.tech-card-photo-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; width: 100%; }
 .tech-card-ingredients table { margin-bottom: 0; }
 .tech-card-ingredients table th { font-size: .7em; }
 .tech-card-desc {
@@ -94,6 +96,9 @@
         </div>
 
         <div class="tech-card-body">
+            {% if card['photo'] %}
+            <img class="tech-card-photo" src="/recipes/photo/{{ card['photo'] }}" alt="{{ card['product_name'] }}" loading="lazy">
+            {% endif %}
             {% if ingredients_list %}
             <div class="tech-card-ingredients">
                 <table>
@@ -164,6 +169,20 @@
 
             <div class="tech-card-actions">
                 <a class="btn btn-outline btn-sm" href="/recipes/print?name={{ card['product_name']|urlencode }}" target="_blank" rel="noopener">PDF</a>
+                <div class="tech-card-photo-actions">
+                    <form method="post" action="/recipes/photo" enctype="multipart/form-data">
+                        <input type="hidden" name="product_name" value="{{ card['product_name'] }}">
+                        <label class="btn btn-outline btn-sm">{{ 'Замінити фото' if card['photo'] else 'Додати фото' }}
+                            <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" hidden onchange="this.form.submit()">
+                        </label>
+                    </form>
+                    {% if card['photo'] %}
+                    <form method="post" action="/recipes/photo/delete" onsubmit="return confirm('Видалити фото?')">
+                        <input type="hidden" name="product_name" value="{{ card['product_name'] }}">
+                        <button class="btn btn-outline btn-sm" type="submit">Видалити фото</button>
+                    </form>
+                    {% endif %}
+                </div>
                 <form class="form-row" method="post" action="/recipes/cup">
                     <input type="hidden" name="product_name" value="{{ card['product_name'] }}">
                     <label>Стакан на виніс</label>

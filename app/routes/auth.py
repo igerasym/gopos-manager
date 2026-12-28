@@ -30,7 +30,7 @@ async def login(request: Request, username: str = Form(...), password: str = For
         return templates.TemplateResponse(request, 'login.html', context={'error': 'Невірний логін або пароль'})
 
     response = RedirectResponse('/', status_code=302)
-    response.set_cookie('session', sign_cookie(username), httponly=True, max_age=86400 * 30)
+    response.set_cookie('session', sign_cookie(username), httponly=True, samesite='lax', max_age=86400 * 30)
     return response
 
 

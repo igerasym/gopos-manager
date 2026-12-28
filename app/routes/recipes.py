@@ -1,11 +1,13 @@
 """Recipes routes."""
 from pathlib import Path
 
-from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, File, Form, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from app.db import get_db
+from app.services import photos
 from app.services.recipes import get_recipe_map_with_costs, get_selling_prices, parse_num
 from app.services.units import from_display, to_display
 
@@ -33,7 +35,7 @@ async def _render_recipes(request, template, exclude_categories=None, only_categ
     db = get_db()
 
     cards = db.execute('''
-        SELECT rc.product_name, rc.category, rc.portion_weight, rc.description, rc.cup_size
+        SELECT rc.product_name, rc.category, rc.portion_weight, rc.description, rc.cup_size, rc.photo
         FROM recipe_cards rc ORDER BY rc.category, rc.product_name
     ''').fetchall()
 
@@ -71,7 +73,7 @@ async def print_cards(request: Request, name: str = ''):
     Without `name`: all cards."""
     db = get_db()
     cards = db.execute(
-        'SELECT product_name, category, portion_weight, description, cup_size FROM recipe_cards '
+        'SELECT product_name, category, portion_weight, description, cup_size, photo FROM recipe_cards '
         "WHERE ? = '' OR product_name = ? ORDER BY category, product_name", (name, name)).fetchall()
     cards = [c for c in cards if c['product_name'] not in STOCK_ONLY_PRODUCTS]
     subs = {}
@@ -123,6 +125,47 @@ async def save_recipe_card(
     db.commit()
     db.close()
     return RedirectResponse('/recipes', status_code=303)
+
+
+def _set_photo(product_name: str, filename: str) -> bool:
+    """Point the card at `filename` ('' = no photo) and remove the file it replaces."""
+    db = get_db()
+    row = db.execute('SELECT photo FROM recipe_cards WHERE product_name = ?', (product_name,)).fetchone()
+    if row:
+        db.execute('UPDATE recipe_cards SET photo = ? WHERE product_name = ?', (filename, product_name))
+        db.commit()
+    db.close()
+    if row:
+        photos.delete_photo(row['photo'])
+    return bool(row)
+
+
+@router.post('/recipes/photo')
+async def upload_photo(product_name: str = Form(...), photo: UploadFile = File(...)):
+    data = await photo.read(photos.MAX_UPLOAD_BYTES + 1)
+    filename = await run_in_threadpool(photos.save_photo, data)
+    if not filename:
+        return Response('Не вдалося прочитати фото: потрібен JPG, PNG або WebP до 10 МБ.', status_code=400,
+                        media_type='text/plain; charset=utf-8')
+    if not _set_photo(product_name, filename):
+        photos.delete_photo(filename)
+    return RedirectResponse('/recipes', status_code=303)
+
+
+@router.post('/recipes/photo/delete')
+async def remove_photo(product_name: str = Form(...)):
+    _set_photo(product_name, '')
+    return RedirectResponse('/recipes', status_code=303)
+
+
+@router.get('/recipes/photo/{filename}')
+async def get_photo(filename: str):
+    path = photos.photo_path(filename)
+    if not path:
+        return Response(status_code=404)
+    # a new upload gets a new name, so the browser may keep it
+    return FileResponse(path, media_type='image/jpeg', headers={
+        'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=86400'})
 
 
 @router.post('/recipes/cup')
