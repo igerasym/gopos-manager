@@ -509,3 +509,21 @@ def test_schedule_comes_from_the_sheet(monkeypatch):
     assert got['totals_by_person']['Nastya'] == {'shifts': 2, 'hours': 20.25}
     only = tt.run_tool('schedule', {'date_from': '2026-11-26', 'name': 'ali'}, TODAY, finance=False)
     assert only['days'][0]['people'] == [{'name': 'Alina', 'mark': 'гп'}]
+
+
+def test_schedule_reads_every_tab_of_the_workbook():
+    import io
+    from openpyxl import Workbook
+    from app.services import schedule as sheet
+    book = Workbook()
+    def block(ws, month, name, hours):
+        ws.append(['', month, ''] + list(range(1, 31)))
+        ws.append(['', name, '', hours])
+    block(book.active, 'November  2026', 'Nastya', 11.75)
+    book.create_sheet('notes').append(['random', 'text'])
+    block(book.create_sheet('new'), 'December  2026', 'Alina', 8)
+    block(book.create_sheet('copy'), 'November  2026', 'Nastya', 3)
+    out = io.BytesIO()
+    book.save(out)
+    days = sheet.merge(sheet._tabs(out.getvalue()))
+    assert days['2026-11-01'] == [('Nastya', 11.75, '')] and days['2026-12-01'] == [('Alina', 8.0, '')]

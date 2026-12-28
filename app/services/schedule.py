@@ -1,10 +1,9 @@
-"""Planned shifts from the "Shifts - The Frame" Google Sheet (first tab, read-only).
+"""Planned shifts from the "Shifts - The Frame" Google Sheet (all tabs, read-only).
 
 Layout: a month block starts with 'December  2026' in column B and day numbers from column D;
 below it one row per person: name in column B, under each day the hours or a mark
 ('опл', 'гп'); the column after the last day is the month total (ignored, we add up ourselves).
 """
-import csv
 import io
 import os
 import re
@@ -47,10 +46,30 @@ def parse(rows: list) -> dict:
     return days
 
 
+def merge(tabs: list) -> dict:
+    """Month blocks from every tab. A tab without the layout adds nothing; if the same person has
+    the same day on two tabs, the tab further left wins."""
+    days = {}
+    for rows in tabs:
+        for day, entries in parse(rows).items():
+            have = days.setdefault(day, [])
+            names = {e[0] for e in have}
+            have.extend(e for e in entries if e[0] not in names)
+    return days
+
+
+def _tabs(xlsx: bytes) -> list:
+    from openpyxl import load_workbook
+    book = load_workbook(io.BytesIO(xlsx), read_only=True, data_only=True)
+    return [[['' if c is None else str(c) for c in row] for row in ws.iter_rows(values_only=True)]
+            for ws in book.worksheets]
+
+
 def load() -> dict:
     if _cache[1] is None or time.time() - _cache[0] > CACHE_S:
         from app.gdrive_invoices import get_drive_service
         data = get_drive_service().files().export(
-            fileId=os.getenv('SHIFTS_SHEET_ID', SHEET_ID), mimeType='text/csv').execute()
-        _cache[:] = [time.time(), parse(list(csv.reader(io.StringIO(data.decode('utf-8-sig')))))]
+            fileId=os.getenv('SHIFTS_SHEET_ID', SHEET_ID),
+            mimeType='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').execute()
+        _cache[:] = [time.time(), merge(_tabs(data))]
     return _cache[1]
