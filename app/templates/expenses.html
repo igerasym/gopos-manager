@@ -123,9 +123,9 @@
                     {% if e['count'] == 1 %}
                     {% set inv = e['items'][0].get('invoice') %}
                     {% if inv %}
-                        <a href="https://drive.google.com/file/d/{{ inv['file_id'] }}/view" target="_blank"
+                        {% if not inv['file_id'].startswith('ksef:') %}<a href="https://drive.google.com/file/d/{{ inv['file_id'] }}/view" target="_blank"
                            class="text-muted" style="font-size:.7em; margin-right:4px;" title="Відкрити фактуру"
-                           onclick="event.stopPropagation()">📄</a>
+                           onclick="event.stopPropagation()">📄</a>{% endif %}
                     {% endif %}
                     <button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:.7em; color:var(--red);"
                             onclick="event.stopPropagation(); deleteExpense('/expenses/delete/{{ e['items'][0]['id'] }}', '{{ e['name'] }}')">✕</button>
@@ -155,8 +155,8 @@
                             </td>
                             <td class="text-right" style="width:80px; padding-right:16px; white-space:nowrap;">
                                 {% if item.get('invoice') %}
-                                <a href="https://drive.google.com/file/d/{{ item['invoice']['file_id'] }}/view" target="_blank"
-                                   class="text-muted" style="font-size:.75em; margin-right:6px;" title="Відкрити фактуру">📄</a>
+                                {% if item['invoice']['file_id'].startswith('ksef:') %}<span class="text-muted" style="font-size:.7em; margin-right:6px;">KSeF</span>{% else %}<a href="https://drive.google.com/file/d/{{ item['invoice']['file_id'] }}/view" target="_blank"
+                                   class="text-muted" style="font-size:.75em; margin-right:6px;" title="Відкрити фактуру">📄</a>{% endif %}
                                 {% endif %}
                                 <button type="button" class="btn btn-outline btn-sm" style="padding:2px 6px; font-size:.7em; color:var(--red);"
                                         onclick="deleteExpense('/expenses/delete/{{ item['id'] }}', '{{ e['name'] }}')">✕</button>
@@ -180,6 +180,12 @@
     <div class="card-header">
         <div class="card-title">📄 Фактури {% if pending_invoices %}<span style="color:#fbbf24; font-size:.85em;">· {{ pending_invoices|length }} чекають</span>{% endif %}</div>
         <div style="display:flex; gap:8px;">
+            {% if ksef_enabled %}
+            <form method="post" action="/expenses/ksef-sync" style="display:inline;">
+                <input type="hidden" name="month" value="{{ current_month }}">
+                <button class="btn btn-outline btn-sm" type="submit" title="Завантажується у фоні кілька хвилин, потім оновіть сторінку">⬇ KSeF</button>
+            </form>
+            {% endif %}
             <button class="btn btn-outline btn-sm" onclick="scanDrive(this)" title="Знайти нові фактури в Google Drive">🔍 Знайти нові</button>
             <form method="post" action="/expenses/process-invoices" style="display:inline;">
                 <input type="hidden" name="month" value="{{ current_month }}">
@@ -207,8 +213,8 @@
                 <tr>
                     <td style="font-weight:500;">
                         {{ inv['vendor'] or '—' }}
-                        <a href="https://drive.google.com/file/d/{{ inv['file_id'] }}/view" target="_blank"
-                           class="text-muted" style="font-size:.85em; margin-left:4px;" title="Відкрити PDF">📄</a>
+                        {% if inv['file_id'].startswith('ksef:') %}<span class="text-muted" style="font-size:.75em; margin-left:4px;">KSeF</span>{% else %}<a href="https://drive.google.com/file/d/{{ inv['file_id'] }}/view" target="_blank"
+                           class="text-muted" style="font-size:.85em; margin-left:4px;" title="Відкрити PDF">📄</a>{% endif %}
                     </td>
                     <td class="text-right" style="font-weight:600;">{{ '{:,.2f}'.format(inv['total']) }} zł</td>
                     <td>
@@ -254,8 +260,8 @@
                     <tr {% if inv['parse_status'] == 'processing' %}class="processing-row"{% endif %}>
                         <td style="font-size:.85em;">
                             <span style="font-weight:500;">{{ inv['vendor'] or '—' }}</span>
-                            <a href="https://drive.google.com/file/d/{{ inv['file_id'] }}/view" target="_blank"
-                               class="text-muted" style="font-size:.85em; margin-left:4px;" title="Відкрити PDF">📄</a>
+                            {% if inv['file_id'].startswith('ksef:') %}<span class="text-muted" style="font-size:.75em; margin-left:4px;">KSeF</span>{% else %}<a href="https://drive.google.com/file/d/{{ inv['file_id'] }}/view" target="_blank"
+                               class="text-muted" style="font-size:.85em; margin-left:4px;" title="Відкрити PDF">📄</a>{% endif %}
                         </td>
                         <td class="text-right" style="font-weight:600; font-size:.9em;">{{ '{:,.2f}'.format(inv['total']) }} zł</td>
                         <td class="text-center">
