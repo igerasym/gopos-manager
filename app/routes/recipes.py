@@ -1,5 +1,6 @@
 """Recipes routes."""
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -19,6 +20,12 @@ router = APIRouter()
 # so they are not shown as tech cards.
 STOCK_ONLY_PRODUCTS = {'To-go cup', 'To-go cup big', 'To-go cup small'}
 CUP_SIZE_LABELS = {'big': 'великий', '': 'середній', 'small': 'малий'}
+
+
+def _back(request: Request) -> RedirectResponse:
+    """Return to the page the form was sent from: the bar cards live on their own page."""
+    on_bar = urlsplit(request.headers.get('referer', '')).path == '/recipes/bar'
+    return RedirectResponse('/recipes/bar' if on_bar else '/recipes', status_code=303)
 
 
 @router.get('/recipes', response_class=HTMLResponse)
@@ -94,7 +101,7 @@ async def print_cards(request: Request, name: str = ''):
 
 
 @router.post('/recipes/add')
-async def add_recipe(
+async def add_recipe(request: Request,
     product_name: str = Form(...), ingredient_id: int = Form(...),
     amount: float = Form(...),
 ):
@@ -105,11 +112,11 @@ async def add_recipe(
     )
     db.commit()
     db.close()
-    return RedirectResponse('/recipes', status_code=303)
+    return _back(request)
 
 
 @router.post('/recipes/card')
-async def save_recipe_card(
+async def save_recipe_card(request: Request,
     product_name: str = Form(...),
     category: str = Form(''),
     portion_weight: str = Form(''),
@@ -124,7 +131,7 @@ async def save_recipe_card(
     )
     db.commit()
     db.close()
-    return RedirectResponse('/recipes', status_code=303)
+    return _back(request)
 
 
 def _set_photo(product_name: str, filename: str) -> bool:
@@ -141,7 +148,7 @@ def _set_photo(product_name: str, filename: str) -> bool:
 
 
 @router.post('/recipes/photo')
-async def upload_photo(product_name: str = Form(...), photo: UploadFile = File(...)):
+async def upload_photo(request: Request, product_name: str = Form(...), photo: UploadFile = File(...)):
     data = await photo.read(photos.MAX_UPLOAD_BYTES + 1)
     filename = await run_in_threadpool(photos.save_photo, data)
     if not filename:
@@ -149,13 +156,13 @@ async def upload_photo(product_name: str = Form(...), photo: UploadFile = File(.
                         media_type='text/plain; charset=utf-8')
     if not _set_photo(product_name, filename):
         photos.delete_photo(filename)
-    return RedirectResponse('/recipes', status_code=303)
+    return _back(request)
 
 
 @router.post('/recipes/photo/delete')
-async def remove_photo(product_name: str = Form(...)):
+async def remove_photo(request: Request, product_name: str = Form(...)):
     _set_photo(product_name, '')
-    return RedirectResponse('/recipes', status_code=303)
+    return _back(request)
 
 
 @router.get('/recipes/photo/{filename}')
@@ -169,22 +176,22 @@ async def get_photo(filename: str):
 
 
 @router.post('/recipes/cup')
-async def set_cup_size(product_name: str = Form(...), cup_size: str = Form('')):
+async def set_cup_size(request: Request, product_name: str = Form(...), cup_size: str = Form('')):
     if cup_size in CUP_SIZE_LABELS:
         db = get_db()
         db.execute('UPDATE recipe_cards SET cup_size = ? WHERE product_name = ?', (cup_size, product_name))
         db.commit()
         db.close()
-    return RedirectResponse('/recipes', status_code=303)
+    return _back(request)
 
 
 @router.post('/recipes/delete/{recipe_id}')
-async def delete_recipe(recipe_id: int):
+async def delete_recipe(request: Request, recipe_id: int):
     db = get_db()
     db.execute('DELETE FROM recipes WHERE id = ?', (recipe_id,))
     db.commit()
     db.close()
-    return RedirectResponse('/recipes', status_code=303)
+    return _back(request)
 
 
 @router.post('/recipes/update/{recipe_id}')
@@ -198,10 +205,10 @@ async def update_recipe(request: Request, recipe_id: int):
     else:
         amount = parse_num(form.get('amount'))
     if amount is None or amount <= 0:  # '1,5' is fine; empty/junk/zero leaves the line as it was
-        return RedirectResponse('/recipes', status_code=303)
+        return _back(request)
 
     db = get_db()
     db.execute('UPDATE recipes SET amount = ? WHERE id = ?', (amount, recipe_id))
     db.commit()
     db.close()
-    return RedirectResponse('/recipes', status_code=303)
+    return _back(request)

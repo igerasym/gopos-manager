@@ -175,3 +175,20 @@ def test_recipe_photo_upload_replace_delete(client, admin_cookies):
     client.post('/recipes/photo/delete', data={'product_name': 'Photo Dish'}, cookies=admin_cookies)
     assert current() == '' and photos.photo_path(second) is None
     assert photos.photo_path('../cafe.db') is None
+
+
+def test_cup_size_only_on_drink_cards_and_actions_stay_on_their_page(client, admin_cookies):
+    db = get_db()
+    db.execute("INSERT OR REPLACE INTO recipe_cards (product_name, category) VALUES ('Zz Latte', 'Бар')")
+    db.execute("INSERT OR REPLACE INTO recipe_cards (product_name, category) VALUES ('Zz Soup', 'Кухня')")
+    db.commit()
+    db.close()
+    assert 'action="/recipes/cup"' not in client.get('/recipes', cookies=admin_cookies).text
+    assert 'action="/recipes/cup"' in client.get('/recipes/bar', cookies=admin_cookies).text
+
+    def post(referer):
+        return client.post('/recipes/cup', data={'product_name': 'Zz Latte', 'cup_size': 'big'},
+                           cookies=admin_cookies, headers={'referer': referer}, follow_redirects=False)
+
+    assert post('http://testserver/recipes/bar').headers['location'] == '/recipes/bar'
+    assert post('https://evil.example/x').headers['location'] == '/recipes'
