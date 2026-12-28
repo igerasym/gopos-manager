@@ -283,6 +283,7 @@ def init_db():
     _add_column(db, 'stock_count_items', 'consumed_before', 'REAL DEFAULT 0')
     # which takeaway cup a drink takes: 'big', 'small' or '' (medium); see gopos_api.CUP_LINES
     _add_column(db, 'recipe_cards', 'cup_size', "TEXT NOT NULL DEFAULT ''")
+    _add_column(db, 'recipe_cards', 'photo', "TEXT NOT NULL DEFAULT ''")  # file name, see services/photos.py
     _add_column(db, 'ingredients', 'kind', "TEXT NOT NULL DEFAULT 'raw'")
     _add_column(db, 'deliveries', 'supplier_id', 'INTEGER REFERENCES suppliers(id)')
     _add_column(db, 'pos_products', 'gopos_item_id', 'INTEGER')

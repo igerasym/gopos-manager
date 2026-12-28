@@ -354,6 +354,9 @@ before trusting a price.
 
 ## Pages & Features
 
+- Tech card photo: `recipe_cards.photo` + files in `data/recipe_photos/` (not in DB backups), re-encoded to
+  JPEG by `services/photos.py`. Served only to logged-in users via `/recipes/photo/<name>`.
+
 - Admin only (`ADMIN_ONLY_RE` in `auth.py`): deleting ingredients; editing, adding to or deleting a saved
   stock count. The count page keeps a draft in the browser's localStorage until the count is saved.
 
