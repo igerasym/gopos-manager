@@ -464,3 +464,29 @@ def test_prompt_routes_shift_questions_to_the_tool_and_is_honest_about_the_rota(
     p = tc.system_prompt(TODAY, True)
     assert 'shift_staff' in p and 'not a rota' in p and 'Barista' in p
     assert 'staff or shift data' not in p
+
+
+def test_recipe_and_invoice_tools():
+    db = get_db()
+    ing = db.execute("INSERT INTO ingredients (name, unit, quantity, min_quantity, unit_price) "
+                     "VALUES ('Łosoś testowy', 'kg', 0, 0, 50)").lastrowid
+    db.execute("INSERT INTO recipe_cards (product_name, category, description) VALUES ('Zz Bagel.', 'Сніданки', 'Cut')")
+    db.execute("INSERT INTO recipes (product_name, ingredient_id, amount) VALUES ('Zz Bagel.', ?, 0.1)", (ing,))
+    db.execute("INSERT INTO parsed_invoices (file_id, file_name, invoice_number, month, issue_date, vendor, total, "
+               "items_json, parse_status, expense_status, folder) VALUES ('ksef:z', 'MAKRO SA F1', 'F1', '2026-11', "
+               "'2026-11-05', 'Закупка Makro', 120, ?, 'parsed', 'pending', 'KSeF')",
+               ('[{"name": "ŁOSOŚ FILET", "quantity": 2, "unit_price": 60}]',))
+    db.commit()
+    db.close()
+
+    plain = tt.run_tool('recipe', {'name': 'zz bagel'}, TODAY, finance=False)['recipes'][0]
+    assert plain['ingredients'] == ['Łosoś testowy: 100.0 g'] and 'cost_zl' not in plain
+    assert tt.run_tool('recipe', {'name': 'zz bagel'}, TODAY, finance=True)['recipes'][0]['cost_zl'] == 5
+    assert any('Zz Bagel.' in d for d in tt.run_tool('recipe', {}, TODAY, finance=False)['dishes_with_a_tech_card'])
+
+    for name in ('invoices', 'invoice_lines'):
+        assert 'error' in tt.run_tool(name, {'product': 'x'}, TODAY, finance=False)
+    listed = tt.run_tool('invoices', {'month': '2026-11', 'vendor': 'makro'}, TODAY, finance=True)
+    assert (listed['count'], listed['total_zl'], listed['waiting_for_approval']) == (1, 120, 1)
+    bought = tt.run_tool('invoice_lines', {'product': 'łosoś'}, TODAY, finance=True)
+    assert bought['found'] == 1 and bought['lines'][0]['price_per_piece_zl'] == 60

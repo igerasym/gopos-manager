@@ -91,7 +91,9 @@ def system_prompt(today: str, finance: bool, now: datetime = None) -> str:
              'що вони доступні лише власнику.')
     return (
         'You are the data assistant of The Frame, a small cafe in Warsaw. You answer questions '
-        'about its sales, stock and write-offs for the owners.\n'
+        'about its sales, stock, write-offs, recipes (tech cards) and vendor invoices for the owners.\n'
+        'To compare weeks or weekdays call daily_revenue or sales_summary for each period. Invoice '
+        'lines use Polish product names, so search them in Polish.\n'
         f'{clock}The business day runs 05:00 to 05:00 Warsaw time, so '
         '"yesterday" means the previous business day. Currency is złoty (zł). Revenue means '
         'gross revenue paid, including VAT, unless a tool says otherwise.\n'

@@ -7,6 +7,7 @@ app shows prices and costs to admins only, the bot keeps the same line).
 Product names, ingredient names and the like come from POS and vendor invoices, so they are
 untrusted text; the chat module tells the model to treat tool output as data.
 """
+import json
 import re
 from datetime import date
 
@@ -370,6 +371,121 @@ def shift_staff(args: dict, today: str) -> dict:
     }
 
 
+MAX_RECIPES = 3
+MAX_INVOICES = 15
+MAX_INVOICE_LINES = 40
+
+
+def _has(haystack, needle: str) -> bool:
+    """Case-insensitive literal substring: SQLite's LIKE ignores case only for ASCII."""
+    return needle.casefold() in str(haystack or '').casefold()
+
+
+def _text(args: dict, key: str) -> str:
+    value = args.get(key) or ''
+    if not isinstance(value, str) or len(value) > 80:
+        raise ValueError(f'{key} must be a short text')
+    return value.strip()
+
+
+def recipe(args: dict, today: str, finance: bool = False) -> dict:
+    """Tech cards by dish name; without a match (or without a name) the list of dishes."""
+    from app.routes.recipes import STOCK_ONLY_PRODUCTS
+    from app.services.recipes import get_recipe_map_with_costs
+    wanted = _text(args, 'name')
+    db = get_db()
+    try:
+        cards = [c for c in db.execute(
+            'SELECT product_name, category, portion_weight, description FROM recipe_cards ORDER BY product_name')
+            if c['product_name'] not in STOCK_ONLY_PRODUCTS]
+        found = [c for c in cards if wanted and _has(c['product_name'], wanted)]
+        exact = [c for c in found if c['product_name'].rstrip('.').casefold() == wanted.rstrip('.').casefold()]
+        found = exact or found
+        if not found:
+            return {'no_match_for': wanted or None,
+                    'dishes_with_a_tech_card': [f"{c['product_name']} ({c['category']})" for c in cards]}
+        recipe_map, cost_map = get_recipe_map_with_costs()
+        subs = {r['ingredient_id']: r for r in db.execute(
+            'SELECT id, ingredient_id, yield_amount, yield_unit FROM sub_recipes')}
+        out = []
+        for c in found[:MAX_RECIPES]:
+            rows = recipe_map.get(c['product_name'], [])
+            card = {'dish': c['product_name'], 'category': c['category'], 'portion': c['portion_weight'],
+                    'ingredients': [f"{r['ingredient']}: {r['display_amount']} {r['display_unit']}" for r in rows],
+                    'how_to_make': c['description']}
+            made = {}
+            for r in rows:
+                sub = subs.get(r['ingredient_id'])
+                if sub:
+                    made[r['ingredient']] = {
+                        'yield': f"{sub['yield_amount']} {sub['yield_unit']}",
+                        'ingredients': [f"{i['name']}: {i['amount']} {i['unit']}" for i in db.execute(
+                            'SELECT i.name, s.amount, i.unit FROM sub_recipe_items s '
+                            'JOIN ingredients i ON i.id = s.ingredient_id WHERE s.sub_recipe_id = ?', (sub['id'],))]}
+            if made:
+                card['semi_finished'] = made
+            if finance:
+                card['cost_zl'] = _r(cost_map.get(c['product_name']))
+            out.append(card)
+    finally:
+        db.close()
+    return {'recipes': out, 'more_matches': [c['product_name'] for c in found[MAX_RECIPES:]]}
+
+
+def invoices(args: dict, today: str) -> dict:
+    """Vendor invoices of a month, optionally one vendor or only those waiting for approval."""
+    month, vendor = _month(args, today), _text(args, 'vendor')
+    db = get_db()
+    try:
+        rows = db.execute(
+            "SELECT vendor, file_name, invoice_number, issue_date, total, category, expense_status, folder "
+            "FROM parsed_invoices WHERE month = ? AND parse_status = 'parsed' ORDER BY issue_date DESC, id DESC",
+            (month,)).fetchall()
+    finally:
+        db.close()
+    if vendor:   # the seller's legal name is in file_name, the expense name in vendor
+        rows = [r for r in rows if _has(r['vendor'], vendor) or _has(r['file_name'], vendor)]
+    if args.get('waiting_only'):
+        rows = [r for r in rows if r['expense_status'] == 'pending']
+    status = {'added': 'in expenses', 'pending': 'waiting for approval', 'skipped': 'skipped'}
+    return {
+        'month': month, 'count': len(rows), 'total_zl': _r(sum(r['total'] or 0 for r in rows)),
+        'waiting_for_approval': sum(1 for r in rows if r['expense_status'] == 'pending'),
+        'newest': [{'vendor': r['vendor'], 'number': r['invoice_number'], 'date': r['issue_date'] or None,
+                    'total_zl': _r(r['total']), 'status': status.get(r['expense_status'], r['expense_status']),
+                    'source': 'KSeF' if r['folder'] == 'KSeF' else 'Google Drive'}
+                   for r in rows[:MAX_INVOICES]],
+    }
+
+
+def invoice_lines(args: dict, today: str) -> dict:
+    """What was bought: lines of recent invoices matching a product text and/or an invoice number."""
+    product, number = _text(args, 'product'), _text(args, 'invoice_number')
+    if not product and not number:
+        raise ValueError('give product or invoice_number')
+    db = get_db()
+    try:
+        rows = db.execute(
+            "SELECT vendor, invoice_number, issue_date, month, items_json FROM parsed_invoices "
+            "WHERE parse_status = 'parsed' AND expense_status != 'skipped' "
+            "ORDER BY month DESC, issue_date DESC, id DESC LIMIT 500").fetchall()
+    finally:
+        db.close()
+    lines = []
+    for r in rows:
+        if number and not _has(r['invoice_number'], number):
+            continue
+        for item in json.loads(r['items_json'] or '[]'):
+            if product and not _has(item.get('name'), product):
+                continue
+            lines.append({'date': r['issue_date'] or r['month'], 'vendor': r['vendor'], 'invoice': r['invoice_number'],
+                          'name': item.get('name'), 'quantity': item.get('quantity'),
+                          'price_per_piece_zl': _r(item.get('unit_price'))})
+    return {'found': len(lines), 'lines': lines[:MAX_INVOICE_LINES],
+            'note': 'names are as printed by the vendor (mostly Polish); KSeF prices include VAT; '
+                    'a price is per invoice unit (a pack, a crate), not per kg'}
+
+
 # ── registry ──
 
 _DATE_PROPS = {
@@ -394,6 +510,9 @@ TOOLS = {
     'low_stock': (_spec('low_stock', 'Ingredients at or below their minimum stock level right now.', {}), low_stock, False),
     'stock_item': (_spec('stock_item', 'Current stock of ingredients whose name contains the given text.', {'ingredient': {'type': 'string'}}, ['ingredient']), stock_item, False),
     'wastage_summary': (_spec('wastage_summary', 'Write-offs / spoilage for a month: records by reason and the top written-off items.', {'month': {'type': 'string', 'description': 'YYYY-MM, default current month'}}), wastage_summary, False),
+    'recipe': (_spec('recipe', 'Tech card of a dish or drink: ingredients with amounts, how to make it, semi-finished parts. Names are as in the POS (mostly English, e.g. "Tuna Melt", "Shakshuka"). Call without a name to list all dishes.', {'name': {'type': 'string', 'description': 'part of the dish name'}}), recipe, False),
+    'invoices': (_spec('invoices', 'Vendor invoices of a month (from KSeF and Google Drive): count, sum, which wait for approval, newest ones.', {'month': {'type': 'string', 'description': 'YYYY-MM, default current month'}, 'vendor': {'type': 'string', 'description': 'part of the vendor name, e.g. "makro"'}, 'waiting_only': {'type': 'boolean'}}), invoices, True),
+    'invoice_lines': (_spec('invoice_lines', 'Products bought on invoices, newest first: find a product (Polish name, e.g. "mleko", "łosoś") and what was paid, or list the lines of one invoice by its number.', {'product': {'type': 'string'}, 'invoice_number': {'type': 'string'}}), invoice_lines, True),
     'expenses_summary': (_spec('expenses_summary', 'Expenses by category for a month, with that month\'s revenue.', {'month': {'type': 'string', 'description': 'YYYY-MM, default current month'}}), expenses_summary, True),
     'food_cost': (_spec('food_cost', 'Cost of goods sold and food cost % for a date range, from recipes and ingredient prices, with recipe coverage.', _DATE_PROPS, ['date_from']), food_cost, True),
 }
@@ -411,7 +530,7 @@ def run_tool(name: str, args, today: str, finance: bool) -> dict:
     try:
         fn = entry[1]
         args = args if isinstance(args, dict) else {}
-        if fn is wastage_summary:
+        if fn in (wastage_summary, recipe):
             return fn(args, today, finance=finance)
         return fn(args, today)
     except ValueError as e:
