@@ -334,8 +334,10 @@ def _handle_match_mapping(db, m: dict, ing_id: int, invoice_db_id: int) -> tuple
             log.warning(f"Skipping price update for ingredient {ing_id}: {old_price} -> {new_price}")
 
     # Auto-create delivery with LLM-converted quantity (in ingredient units)
+    # With KSeF on, stock comes only from confirmed KSeF products (services/intake.py)
+    from app import ksef
     converted_qty = m.get('converted_qty', 0)
-    if converted_qty > 0:
+    if converted_qty > 0 and not ksef.configured():
         total_price = new_price * converted_qty if new_price > 0 else 0
         db.execute(
             'INSERT INTO deliveries (date, ingredient_id, quantity, price, note) VALUES (?, ?, ?, ?, ?)',

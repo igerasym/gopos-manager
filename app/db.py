@@ -284,6 +284,21 @@ def init_db():
     # which takeaway cup a drink takes: 'big', 'small' or '' (medium); see gopos_api.CUP_LINES
     _add_column(db, 'recipe_cards', 'cup_size', "TEXT NOT NULL DEFAULT ''")
     _add_column(db, 'recipe_cards', 'photo', "TEXT NOT NULL DEFAULT ''")  # file name, see services/photos.py
+    # KSeF intake (services/intake.py)
+    _add_column(db, 'parsed_invoices', 'seller_nip', "TEXT NOT NULL DEFAULT ''")
+    _add_column(db, 'parsed_invoices', 'issue_date', "TEXT NOT NULL DEFAULT ''")
+    _add_column(db, 'deliveries', 'invoice_id', 'INTEGER')
+    _add_column(db, 'deliveries', 'line_no', 'INTEGER')
+    db.executescript('''
+        CREATE TABLE IF NOT EXISTS ksef_sellers (nip TEXT PRIMARY KEY, category TEXT NOT NULL, name TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS supplier_products (
+            key TEXT PRIMARY KEY,            -- 'gtin:...' or 'name:<seller nip>:<line name>'
+            ingredient_id INTEGER,           -- NULL: not a stock item
+            factor REAL NOT NULL DEFAULT 1,  -- ingredient units in one invoice unit
+            price_confirmed INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS deliveries_invoice_line ON deliveries (invoice_id, line_no);
+    ''')
     _add_column(db, 'ingredients', 'kind', "TEXT NOT NULL DEFAULT 'raw'")
     _add_column(db, 'deliveries', 'supplier_id', 'INTEGER REFERENCES suppliers(id)')
     _add_column(db, 'pos_products', 'gopos_item_id', 'INTEGER')

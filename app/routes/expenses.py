@@ -3,15 +3,21 @@ import csv
 import io
 import json
 import logging
+import re
+import threading
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 
+from app import ksef
 from app.db import get_db
 from app.gopos_api import month_bounds, warsaw_today
+from app.services import intake
+from app.services.recipes import parse_num
 from app.services.pack_pricing import price_and_factor, price_per_unit, save_mapping
 
 log = logging.getLogger(__name__)
@@ -86,7 +92,7 @@ async def expenses_page(request: Request, month: str = ''):
     try:
         db2 = get_db()
         pending_invoices = db2.execute(
-            "SELECT * FROM parsed_invoices WHERE month = ? AND expense_status = 'pending' AND parse_status = 'parsed' AND total > 0 ORDER BY vendor",
+            "SELECT * FROM parsed_invoices WHERE month = ? AND expense_status = 'pending' AND parse_status = 'parsed' AND total != 0 ORDER BY vendor",
             (current_month,)
         ).fetchall()
         all_invoices = db2.execute(
@@ -127,6 +133,7 @@ async def expenses_page(request: Request, month: str = ''):
         'pending_invoices': pending_invoices,
         'all_invoices': all_invoices,
         'pending_items_counts': pending_items_counts,
+        'ksef_enabled': ksef.configured(),
     })
 
 
@@ -322,8 +329,15 @@ async def approve_invoice(invoice_id: int, category: str = Form('Продукт�
         ('added', expense_id, category, invoice_id)
     )
 
+    # KSeF: the next invoices of an approved seller are booked without asking; their stock and
+    # prices go through confirmed products only (services/intake.py)
+    from_ksef = inv['file_id'].startswith('ksef:')
+    if from_ksef and inv['seller_nip']:
+        db.execute('INSERT OR REPLACE INTO ksef_sellers (nip, category, name) VALUES (?, ?, ?)',
+                   (inv['seller_nip'], category, vendor.split(' ⚠')[0].split(' (коригувальна)')[0]))
+
     # Record price history for matched items
-    items = json.loads(inv['items_json']) if inv['items_json'] else []
+    items = json.loads(inv['items_json']) if inv['items_json'] and not from_ksef else []
     price_alerts = []
 
     for item in items:
@@ -380,9 +394,68 @@ async def skip_invoice(invoice_id: int):
     inv = db.execute('SELECT month FROM parsed_invoices WHERE id = ?', (invoice_id,)).fetchone()
     month = inv['month'] if inv else ''
     db.execute("UPDATE parsed_invoices SET expense_status = 'skipped' WHERE id = ?", (invoice_id,))
+    intake.reverse_invoice(db, invoice_id)
     db.commit()
     db.close()
     return RedirectResponse(f'/expenses?month={month}', status_code=303)
+
+
+@router.post('/expenses/ksef-sync')
+def ksef_sync(month: str = Form('')):
+    """Fetch new KSeF invoices in the background: downloads are rate limited and take minutes."""
+    def run():
+        try:
+            ksef.sync()
+        except Exception as e:
+            from app.telegram_bot import alert_admin
+            alert_admin('KSeF sync', e)
+    if ksef.configured():
+        threading.Thread(target=run, daemon=True).start()
+    if not re.fullmatch(r'[0-9]{4}-[0-9]{2}', month):
+        month = ''
+    return RedirectResponse(f'/expenses?month={month}', status_code=303)
+
+
+@router.get('/expenses/products', response_class=HTMLResponse)
+async def products_page(request: Request, msg: str = ''):
+    db = get_db()
+    products = intake.unconfirmed_products(db)
+    ingredients = db.execute('SELECT id, name, unit, unit_price FROM ingredients ORDER BY name').fetchall()
+    db.close()
+    return templates.TemplateResponse(request, 'ksef_products.html', context={
+        # 20 at a time: every row carries the whole ingredient list
+        'products': products[:20], 'left': len(products), 'ingredients': ingredients, 'msg': msg[:300],
+    })
+
+
+@router.post('/expenses/products')
+async def confirm_product(request: Request):
+    form = await request.form()
+    key = form.get('key', '')
+    db = get_db()
+    product = next((p for p in intake.unconfirmed_products(db) if p['key'] == key), None)
+    msg = ''
+    if product and form.get('action') == 'skip':
+        intake.confirm_product(db, key, None, 1)
+        msg = f"Не веду на складі: {product['name']}"
+    elif product:
+        ing_id = parse_num(form.get('ingredient_id'))
+        factor = parse_num(form.get('factor'))
+        ing = db.execute('SELECT id, name, unit, unit_price FROM ingredients WHERE id = ?', (ing_id,)).fetchone()
+        sure = form.get('sure') == '1'
+        if not ing or not factor or not 0 < factor <= 100000:
+            msg = 'Виберіть інгредієнт і вкажіть, скільки його в одній одиниці фактури.'
+        else:
+            per_unit = (product.get('unit_price') or 0) / factor
+            if not sure and not intake.plausible(per_unit, ing['unit_price']):
+                msg = (f"{product['name']}: виходить {per_unit:.2f} zł за {ing['unit']}, а зараз "
+                       f"{ing['unit_price']:.2f}. Перевірте кількість в упаковці або поставте «ціна правильна».")
+            else:
+                done = intake.confirm_product(db, key, ing['id'], factor, price_confirmed=sure)
+                msg = f"Збережено: {product['name']} → {ing['name']}, додано на склад позицій: {done['added']}"
+    db.commit()
+    db.close()
+    return RedirectResponse(f'/expenses/products?msg={quote(msg)}', status_code=303)
 
 
 @router.get('/expenses/scan-drive')

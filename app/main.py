@@ -42,6 +42,13 @@ async def lifespan(app: FastAPI):
                 daily_report()
             except Exception as e:
                 alert_admin('Daily report', e)
+            # New invoices from KSeF first, so the Drive copies of the same ones are marked duplicate
+            try:
+                from app import ksef
+                if ksef.configured():
+                    ksef.sync()
+            except Exception as e:
+                alert_admin('KSeF sync', e)
             # Sync invoices from Google Drive
             try:
                 from app.services.invoice_processing import process_invoices_for_month
