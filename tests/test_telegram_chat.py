@@ -430,7 +430,7 @@ def test_shift_tool_lists_employees_with_first_and_last_order(shift_api):
     assert people['Alina'] == {'name': 'Alina', 'orders': 2, 'first_order': '08:05', 'last_order': '09:40'}
     assert people['Nastia']['orders'] == 1 and out['orders_total'] == 5
     assert shift_api == [(TODAY, 'employee')]          # one live call, only the employee field
-    assert 'not a schedule' in out['note'] and 'freshness_note' in out
+    assert 'not the planned schedule' in out['note'] and 'freshness_note' in out
 
 
 def test_shift_tool_is_cached_and_validates_date(shift_api):
@@ -460,9 +460,9 @@ def test_who_is_on_shift_is_answered_in_chat_through_the_tool_not_a_command(shif
     assert 'shift' not in {c['command'] for c in tc.skills.menu(True)}    # no /shift command
 
 
-def test_prompt_routes_shift_questions_to_the_tool_and_is_honest_about_the_rota():
+def test_prompt_separates_the_planned_schedule_from_pos_logins():
     p = tc.system_prompt(TODAY, True)
-    assert 'shift_staff' in p and 'not a rota' in p and 'Barista' in p
+    assert 'schedule tool' in p and 'shift_staff' in p and 'Barista' in p
     assert 'staff or shift data' not in p
 
 
@@ -490,3 +490,22 @@ def test_recipe_and_invoice_tools():
     assert (listed['count'], listed['total_zl'], listed['waiting_for_approval']) == (1, 120, 1)
     bought = tt.run_tool('invoice_lines', {'product': 'łosoś'}, TODAY, finance=True)
     assert bought['found'] == 1 and bought['lines'][0]['price_per_piece_zl'] == 60
+
+
+def test_schedule_comes_from_the_sheet(monkeypatch):
+    from app.services import schedule as sheet
+    head = ['', 'November  2026', ''] + [str(d) for d in range(1, 31)] + ['']
+    nastya = ['', 'Nastya', ''] + [''] * 30 + ['20']
+    nastya[25 + 2], nastya[26 + 2] = '11,75', '8, 5'
+    alina = ['', 'Alina', ''] + [''] * 30 + ['']
+    alina[26 + 2] = 'гп'
+    monkeypatch.setattr(sheet, 'load', lambda: sheet.parse([head, ['', '', '', 'Su'], nastya, [''] * 34, alina]))
+
+    got = tt.run_tool('schedule', {'date_from': '2026-11-25', 'date_to': '2026-11-27'}, TODAY, finance=False)
+    assert [d['people'] for d in got['days']] == [
+        [{'name': 'Nastya', 'hours': 11.75}],
+        [{'name': 'Nastya', 'hours': 8.5}, {'name': 'Alina', 'mark': 'гп'}],
+        []]
+    assert got['totals_by_person']['Nastya'] == {'shifts': 2, 'hours': 20.25}
+    only = tt.run_tool('schedule', {'date_from': '2026-11-26', 'name': 'ali'}, TODAY, finance=False)
+    assert only['days'][0]['people'] == [{'name': 'Alina', 'mark': 'гп'}]

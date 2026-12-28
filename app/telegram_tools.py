@@ -337,7 +337,7 @@ SHIFT_CACHE_S = 300
 def shift_staff(args: dict, today: str) -> dict:
     """Who rang up orders on a business day, live from the GoPOS API.
 
-    This is who was LOGGED IN on the POS, not a rota: there is no schedule in the system.
+    This is who was LOGGED IN on the POS, not a rota: the planned schedule is the `schedule` tool.
     The shared 'Barista' account hides which person it was. Past days are cached for
     5 minutes so repeated questions do not hit the GoPOS API.
     """
@@ -364,10 +364,41 @@ def shift_staff(args: dict, today: str) -> dict:
         'now_warsaw': datetime.now(ZoneInfo('Europe/Warsaw')).strftime('%H:%M'),
         'staff': [{'name': s['name'], 'orders': s['orders'], 'first_order': s['first'],
                    'last_order': s['last']} for s in staff],
-        'note': 'This is who was logged in on the POS when orders were closed, not a schedule. '
+        'note': 'This is who was logged in on the POS when orders were closed, not the planned schedule. '
                 'Orders under the shared "Barista" account cannot be tied to a person. '
                 'Someone with orders in the last hour or two is most likely on shift now.',
         **{('freshness_note' if k == 'note' else k): v for k, v in _freshness(day, today).items()},
+    }
+
+
+def schedule(args: dict, today: str) -> dict:
+    """Planned shifts from the team's Google Sheet: who works which day and for how many hours."""
+    from app.services import schedule as sheet
+    d_from, d_to = _range(args, today)
+    if (date.fromisoformat(d_to) - date.fromisoformat(d_from)).days >= MAX_DAILY_ROWS:
+        raise ValueError(f'range is longer than {MAX_DAILY_ROWS} days')
+    name = _text(args, 'name')
+    try:
+        days = sheet.load()
+    except Exception as e:
+        return {'error': f'the schedule sheet is not reachable right now ({type(e).__name__})'}
+    out, totals = [], {}
+    for day in sorted(d for d in days if d_from <= d <= d_to):
+        people = []
+        for who, hours, mark in days[day]:
+            if name and not _has(who, name):
+                continue
+            people.append({'name': who, **({'hours': hours} if hours is not None else {'mark': mark})})
+            t = totals.setdefault(who, {'shifts': 0, 'hours': 0.0})
+            if hours is not None:
+                t['shifts'] += 1
+                t['hours'] = _r(t['hours'] + hours)
+        out.append({'date': day, 'weekday': WEEKDAYS_UA[date.fromisoformat(day).weekday()], 'people': people})
+    return {
+        'date_from': d_from, 'date_to': d_to, 'days': out, 'totals_by_person': totals,
+        'note': 'Planned schedule from the team sheet: hours per day, no start or end times. A day with '
+                'no people means nothing is filled in yet. Marks are written by hand: "гп" is the '
+                'general cleaning, "опл" means paid.',
     }
 
 
@@ -510,6 +541,7 @@ TOOLS = {
     'low_stock': (_spec('low_stock', 'Ingredients at or below their minimum stock level right now.', {}), low_stock, False),
     'stock_item': (_spec('stock_item', 'Current stock of ingredients whose name contains the given text.', {'ingredient': {'type': 'string'}}, ['ingredient']), stock_item, False),
     'wastage_summary': (_spec('wastage_summary', 'Write-offs / spoilage for a month: records by reason and the top written-off items.', {'month': {'type': 'string', 'description': 'YYYY-MM, default current month'}}), wastage_summary, False),
+    'schedule': (_spec('schedule', 'The planned shift schedule (rota) from the team sheet: who is planned to work on which day and how many hours, past or future. Use it for "who works tomorrow", "when does X work", "how many hours did X have this month". At most 62 days.', {**_DATE_PROPS, 'name': {'type': 'string', 'description': 'part of a person\'s name, Latin letters as in the sheet, e.g. "Nastya"'}}, ['date_from']), schedule, False),
     'recipe': (_spec('recipe', 'Tech card of a dish or drink: ingredients with amounts, how to make it, semi-finished parts. Names are as in the POS (mostly English, e.g. "Tuna Melt", "Shakshuka"). Call without a name to list all dishes.', {'name': {'type': 'string', 'description': 'part of the dish name'}}), recipe, False),
     'invoices': (_spec('invoices', 'Vendor invoices of a month (from KSeF and Google Drive): count, sum, which wait for approval, newest ones.', {'month': {'type': 'string', 'description': 'YYYY-MM, default current month'}, 'vendor': {'type': 'string', 'description': 'part of the vendor name, e.g. "makro"'}, 'waiting_only': {'type': 'boolean'}}), invoices, True),
     'invoice_lines': (_spec('invoice_lines', 'Products bought on invoices, newest first: find a product (Polish name, e.g. "mleko", "łosoś") and what was paid, or list the lines of one invoice by its number.', {'product': {'type': 'string'}, 'invoice_number': {'type': 'string'}}), invoice_lines, True),
