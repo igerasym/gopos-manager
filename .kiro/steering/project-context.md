@@ -323,6 +323,8 @@ before trusting a price.
   Manual: `docker compose exec -T cafe python3 scripts/monthly_report.py 2026-10 --admin|--print`.
 - Invoice summaries (functional) / parse errors (admin), price change alerts ≥10% (functional),
   deploy alerts (admin).
+- **Chat data tools** include `recipe` (all chats; cost only for finance), `invoices` and `invoice_lines`
+  (finance only; they read `parsed_invoices`, the bot never calls KSeF itself).
 - **Interactive chat** (`app/telegram_chat.py`, tools in `app/telegram_tools.py`): a daemon thread started
   in `app/main.py` lifespan long-polls `getUpdates` (outbound only, no webhook; the app must stay a single
   uvicorn process or two pollers fight over updates, 409). Only private chats listed in `TELEGRAM_CHAT_ID` are
